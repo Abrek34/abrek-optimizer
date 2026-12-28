@@ -168,14 +168,16 @@ def recommended_for_competitive_fps(st: Status) -> list[Recommendation]:
             "info",
         ))
 
-    # 12) KWin AllowTearing (Wayland) — WARN
-    if st.is_wayland and st.is_kde:
+    # 12) KWin AllowTearing (Wayland) — yalnızca henüz kapalıysa
+    if st.is_wayland and st.is_kde and not st.kwin_allow_tearing:
+        kwin_cmds = [cmd_kwin_allow_tearing(True)]
+        if st.kwin_latency_policy != "ExtremelyLow":
+            kwin_cmds.append(cmd_kwin_latency_policy("ExtremelyLow"))
         recs.append(Recommendation(
             "KWin AllowTearing aç (Wayland + VRR)",
             "Wayland'de compositor kapatılamaz; bunun yerine AllowTearing açarak "
             "oyunlarda V-Sync benzeri gecikmeyi atlatırsın. VRR monitör varsa şart.",
-            [cmd_kwin_allow_tearing(True),
-             cmd_kwin_latency_policy("ExtremelyLow")],
+            kwin_cmds,
             "info",
         ))
 

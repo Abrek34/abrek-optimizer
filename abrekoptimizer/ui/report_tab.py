@@ -45,7 +45,7 @@ class BenchWorker(QThread):
         try:
             buf = bytearray(50 * 1024 * 1024)
             t0 = time.perf_counter()
-            for _ in range(5):
+            for _i in range(5):
                 _copy = buf[:]
             res["mem_gbps"] = 5 * len(buf) / (time.perf_counter() - t0) / 1e9
         except Exception:

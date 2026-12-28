@@ -1,7 +1,7 @@
 """Oyun / Sistem Performans Modu sekmesi."""
 from __future__ import annotations
 
-from PySide6.QtCore import QThread, Signal
+from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QFormLayout,
@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSpinBox,
+    QTabWidget,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -23,6 +24,7 @@ from abrekoptimizer.core import history
 from abrekoptimizer.core import profiles as prof
 from abrekoptimizer.core import snapshot as snap
 from abrekoptimizer.i18n import tr as _
+from abrekoptimizer.ui import theme
 from abrekoptimizer.ui.plan_dialog import PlanDialog
 from abrekoptimizer.ui.runtime import confirm_and_run, notify, run_in_app
 
@@ -39,30 +41,38 @@ class GameStatusWorker(QThread):
 
 
 class GameModeTab(QWidget):
-    """CachyOS odaklı sistemsel oyun optimizasyon paneli (Mayıs 2026 güncel)."""
+    """CachyOS odaklı sistemsel oyun optimizasyon paneli (alt sekmeli düzen)."""
 
     def __init__(self):
         super().__init__()
         outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(6)
 
-        # Kaydırılabilir alan
-        scroll = QScrollArea(); scroll.setWidgetResizable(True)
-        container = QWidget(); root = QVBoxLayout(container)
-        scroll.setWidget(container)
-        outer.addWidget(scroll, 1)
+        self.subtabs = QTabWidget()
+        self.subtabs.setObjectName("subTabs")
+        outer.addWidget(self.subtabs, 1)
 
-        # --- Üst: durum özeti
+        # ================================================================ 1) Öneriler
+        page = self._page(_("Öneriler"), "dialog-information", theme.ACCENT)
+
         self.status_box = QGroupBox(_("Sistem Durumu"))
         self.status_form = QFormLayout(self.status_box)
-        root.addWidget(self.status_box)
+        self.status_form.setVerticalSpacing(5)
+        page.addWidget(self.status_box)
 
-        # --- Hızlı uygula
         rec_box = QGroupBox(_("CS2 / Rekabetçi FPS için Önerilenler"))
         rec_lay = QVBoxLayout(rec_box)
-        self.rec_log = QTextEdit(); self.rec_log.setReadOnly(True); self.rec_log.setMaximumHeight(160)
+        rec_lay.setSpacing(8)
+        self.rec_log = QTextEdit()
+        self.rec_log.setReadOnly(True)
+        self.rec_log.setMinimumHeight(130)
+        self.rec_log.setMaximumHeight(190)
         rec_lay.addWidget(self.rec_log)
         row = QHBoxLayout()
+        row.setSpacing(8)
         self.apply_all_btn = QPushButton(_("Önerilenleri sırayla uygula"))
+        theme.accent_button(self.apply_all_btn)
         self.apply_all_btn.setStyleSheet("font-weight:bold;")
         self.apply_all_btn.clicked.connect(self._apply_all)
         row.addWidget(self.apply_all_btn)
@@ -71,38 +81,43 @@ class GameModeTab(QWidget):
         row.addWidget(self.refresh_btn)
         row.addStretch(1)
         rec_lay.addLayout(row)
-        root.addWidget(rec_box)
+        page.addWidget(rec_box)
+        page.addStretch(1)
 
-        # --- CPU & Power
+        # ================================================================ 2) CPU & Güç
+        page = self._page(_("CPU & Güç"), "cpu", theme.VIOLET)
+
         cpu_box = QGroupBox(_("CPU & Güç"))
         f = QFormLayout(cpu_box)
-        self.gov_combo = QComboBox(); self.gov_combo.addItems(["performance", "schedutil", "powersave", "ondemand"])
+        self.gov_combo = QComboBox()
+        self.gov_combo.addItems(["performance", "schedutil", "powersave", "ondemand"])
         gov_btn = QPushButton(_("Uygula"))
         gov_btn.clicked.connect(lambda: confirm_and_run(self, go.cmd_set_governor(self.gov_combo.currentText())))
         f.addRow(_("Governor:"), self._hbox(self.gov_combo, gov_btn))
 
-        self.epp_combo = QComboBox(); self.epp_combo.addItems(
-            ["performance", "balance_performance", "balance_power", "power"])
+        self.epp_combo = QComboBox()
+        self.epp_combo.addItems(["performance", "balance_performance", "balance_power", "power"])
         epp_btn = QPushButton(_("Uygula (AMD EPP)"))
         epp_btn.clicked.connect(lambda: confirm_and_run(self, go.cmd_set_epp(self.epp_combo.currentText())))
         f.addRow(_("AMD EPP:"), self._hbox(self.epp_combo, epp_btn))
 
-        self.ppd_combo = QComboBox(); self.ppd_combo.addItems(["performance", "balanced", "power-saver"])
+        self.ppd_combo = QComboBox()
+        self.ppd_combo.addItems(["performance", "balanced", "power-saver"])
         prof_btn = QPushButton(_("Uygula"))
         prof_btn.clicked.connect(lambda: confirm_and_run(self, go.cmd_power_profile(self.ppd_combo.currentText())))
         f.addRow(_("Güç profili (PPD):"), self._hbox(self.ppd_combo, prof_btn))
 
-        self.x3d_combo = QComboBox(); self.x3d_combo.addItems(["cache", "frequency"])
+        self.x3d_combo = QComboBox()
+        self.x3d_combo.addItems(["cache", "frequency"])
         x3d_btn = QPushButton(_("Uygula"))
         x3d_btn.clicked.connect(lambda: confirm_and_run(self, go.cmd_amd_x3d_mode(self.x3d_combo.currentText())))
         f.addRow(_("AMD 3D V-Cache:"), self._hbox(self.x3d_combo, x3d_btn))
-        root.addWidget(cpu_box)
+        page.addWidget(cpu_box)
 
-        # --- Scheduler
         sched_box = QGroupBox(_("Sched-ext (CachyOS scheduler)"))
         sf = QFormLayout(sched_box)
-        self.sched_combo = QComboBox(); self.sched_combo.addItems(
-            ["scx_bpfland", "scx_lavd", "scx_rusty", "scx_rustland", "scx_flash"])
+        self.sched_combo = QComboBox()
+        self.sched_combo.addItems(["scx_bpfland", "scx_lavd", "scx_rusty", "scx_rustland", "scx_flash"])
         sched_apply = QPushButton(_("Etkinleştir (Gaming)"))
         sched_apply.clicked.connect(
             lambda: confirm_and_run(self, go.cmd_scx_set_scheduler(self.sched_combo.currentText(), "gaming")))
@@ -113,13 +128,19 @@ class GameModeTab(QWidget):
             "<i>Not: 2026/05 itibariyle hybrid CPU'larda <b>scx_bpfland Gaming</b> en stabil seçenek. "
             "scx_lavd'da bilinen bellek sızıntısı (#3340) var.</i>"
         ))
-        note.setWordWrap(True); sf.addRow(note)
-        root.addWidget(sched_box)
+        note.setWordWrap(True)
+        sf.addRow(note)
+        page.addWidget(sched_box)
+        page.addStretch(1)
 
-        # --- Bellek
+        # ================================================================ 3) Bellek & Ağ
+        page = self._page(_("Bellek & Ağ"), "drive-harddisk", theme.SUCCESS)
+
         mem_box = QGroupBox(_("Bellek"))
         mf = QFormLayout(mem_box)
-        self.swap_spin = QSpinBox(); self.swap_spin.setRange(0, 200); self.swap_spin.setValue(10)
+        self.swap_spin = QSpinBox()
+        self.swap_spin.setRange(0, 200)
+        self.swap_spin.setValue(10)
         swap_btn = QPushButton(_("Uygula (kalıcı)"))
         swap_btn.clicked.connect(
             lambda: confirm_and_run(self, go.cmd_set_swappiness(self.swap_spin.value(), persist=True)))
@@ -128,43 +149,45 @@ class GameModeTab(QWidget):
         self.mapcount_btn = QPushButton(_("vm.max_map_count = 1048576 (kalıcı)"))
         self.mapcount_btn.clicked.connect(
             lambda: confirm_and_run(self, go.cmd_sysctl({"vm.max_map_count": "1048576"}, persist=True)))
-        mf.addRow(self.mapcount_btn)
+        mf.addRow(self._hbox(self.mapcount_btn))
 
-        self.thp_combo = QComboBox(); self.thp_combo.addItems(["madvise", "always", "never"])
+        self.thp_combo = QComboBox()
+        self.thp_combo.addItems(["madvise", "always", "never"])
         thp_btn = QPushButton(_("Uygula (oturum)"))
         thp_btn.clicked.connect(lambda: confirm_and_run(self, go.cmd_set_thp(self.thp_combo.currentText())))
         mf.addRow(_("Transparent Hugepage:"), self._hbox(self.thp_combo, thp_btn))
 
         zram_btn = QPushButton(_("zram kur (RAM/2, lz4)"))
         zram_btn.clicked.connect(lambda: confirm_and_run(self, go.cmd_setup_zram()))
-        mf.addRow(zram_btn)
+        mf.addRow(self._hbox(zram_btn))
         pipewire_btn = QPushButton(_("PipeWire RT önceliği ver"))
         pipewire_btn.clicked.connect(lambda: confirm_and_run(self, go.cmd_pipewire_rt()))
-        mf.addRow(pipewire_btn)
-        root.addWidget(mem_box)
+        mf.addRow(self._hbox(pipewire_btn))
+        page.addWidget(mem_box)
 
-        # --- Ağ
         net_box = QGroupBox(_("Ağ (online oyun gecikmesi)"))
         nf = QFormLayout(net_box)
         bbr_btn = QPushButton(_("TCP BBR + fq qdisc aktif et (kalıcı)"))
         bbr_btn.clicked.connect(lambda: confirm_and_run(self, go.cmd_enable_bbr(persist=True)))
-        nf.addRow(bbr_btn)
-        root.addWidget(net_box)
+        nf.addRow(self._hbox(bbr_btn))
+        page.addWidget(net_box)
+        page.addStretch(1)
 
-        # --- GPU
+        # ================================================================ 4) GPU & Masaüstü
+        page = self._page(_("GPU & Masaüstü"), "video-display", theme.WARN)
+
         gpu_box = QGroupBox(_("GPU"))
         gf = QFormLayout(gpu_box)
         nv_btn = QPushButton(_("NVIDIA: Prefer Maximum Performance (oturum)"))
         nv_btn.clicked.connect(lambda: confirm_and_run(self, go.cmd_nvidia_max_perf()))
-        gf.addRow(nv_btn)
+        gf.addRow(self._hbox(nv_btn))
         amd_btn = QPushButton(_("AMD GPU: performance level = high"))
         amd_btn.clicked.connect(lambda: confirm_and_run(self, go.cmd_amd_gpu_perf_level("high")))
         amd_auto = QPushButton(_("AMD GPU: auto'ya döndür"))
         amd_auto.clicked.connect(lambda: confirm_and_run(self, go.cmd_amd_gpu_perf_level("auto")))
         gf.addRow(self._hbox(amd_btn, amd_auto))
-        root.addWidget(gpu_box)
+        page.addWidget(gpu_box)
 
-        # --- KWin compositor
         kwin_box = QGroupBox(_("KDE / KWin Compositor"))
         kf = QFormLayout(kwin_box)
         suspend_btn = QPushButton(_("Compositing'i askıya al (Shift+Alt+F12 eşdeğeri)"))
@@ -177,14 +200,18 @@ class GameModeTab(QWidget):
         tear_off = QPushButton(_("AllowTearing kapalı"))
         tear_off.clicked.connect(lambda: confirm_and_run(self, go.cmd_kwin_allow_tearing(False)))
         kf.addRow(self._hbox(tear_on, tear_off))
-        root.addWidget(kwin_box)
+        page.addWidget(kwin_box)
+        page.addStretch(1)
+
+        # ================================================================ 5) Araçlar & Servisler
+        page = self._page(_("Araçlar & Servisler"), "applications-system", theme.INFO)
 
         # --- Geri Al (varsayılanlara dön)
         rv_box = QGroupBox(_("Geri Al (varsayılanlara dön)"))
         rf = QFormLayout(rv_box)
         rv_sysctl = QPushButton(_("Abrek sysctl ayarlarını kaldır + eski değerleri geri yükle"))
         rv_sysctl.clicked.connect(lambda: confirm_and_run(self, go.cmd_revert_sysctl()))
-        rf.addRow(rv_sysctl)
+        rf.addRow(self._hbox(rv_sysctl))
         gov_auto = QPushButton(_("Governor: schedutil"))
         gov_auto.clicked.connect(lambda: confirm_and_run(self, go.cmd_set_governor("schedutil")))
         epp_auto = QPushButton(_("EPP: balance_performance"))
@@ -198,15 +225,79 @@ class GameModeTab(QWidget):
         scx_back = QPushButton(_("scx scheduler'i kapat"))
         scx_back.clicked.connect(lambda: confirm_and_run(self, go.cmd_scx_stop()))
         rf.addRow(self._hbox(gov_auto, epp_auto, prof_bal, thp_back, swap_back, scx_back))
-        root.addWidget(rv_box)
+        page.addWidget(rv_box)
 
-        # --- Snapshot / Geri yükle
+        # --- Paket kurulum kısayolları
+        pkg_box = QGroupBox(_("Eksik paketleri kur (CachyOS / Arch)"))
+        pf = QFormLayout(pkg_box)
+        meta_btn = QPushButton(_("cachyos-gaming-meta + cachyos-gaming-applications"))
+        meta_btn.clicked.connect(lambda: confirm_and_run(self,
+            go.install_packages_command(["cachyos-gaming-meta", "cachyos-gaming-applications"])))
+        pf.addRow(self._hbox(meta_btn))
+        scx_btn = QPushButton(_("scx-scheds + scx_loader"))
+        scx_btn.clicked.connect(lambda: confirm_and_run(self, go.install_packages_command(["scx-scheds"])))
+        pf.addRow(self._hbox(scx_btn))
+        misc_btn = QPushButton(_("gamemode + gamescope + mangohud"))
+        misc_btn.clicked.connect(lambda: confirm_and_run(self,
+            go.install_packages_command(["gamemode", "lib32-gamemode", "gamescope", "mangohud", "lib32-mangohud"])))
+        pf.addRow(self._hbox(misc_btn))
+        ananicy_btn = QPushButton(_("ananicy-cpp (oyun süreçlerine otomatik öncelik)"))
+        ananicy_btn.clicked.connect(lambda: confirm_and_run(self,
+            go.install_packages_command(["ananicy-cpp", "cachyos-ananicy-rules-git"])))
+        pf.addRow(self._hbox(ananicy_btn))
+        proton_btn = QPushButton(_("proton-cachyos (Steam'de seçilebilir hale gelir)"))
+        proton_btn.clicked.connect(lambda: confirm_and_run(self,
+            go.install_packages_command(["proton-cachyos"])))
+        pf.addRow(self._hbox(proton_btn))
+        page.addWidget(pkg_box)
+
+        # --- Servisler
+        svc_box = QGroupBox(_("Servisler"))
+        sf2 = QFormLayout(svc_box)
+        for unit, label in [
+            ("scx_loader.service", "scx_loader"),
+            ("ananicy-cpp.service", "ananicy-cpp"),
+            ("irqbalance.service", "irqbalance"),
+            ("power-profiles-daemon.service", "power-profiles-daemon"),
+        ]:
+            on = QPushButton(_("Aç"))
+            on.clicked.connect(lambda _c=False, u=unit: confirm_and_run(self, go.cmd_enable_service(u)))
+            off = QPushButton(_("Kapat"))
+            off.clicked.connect(lambda _c=False, u=unit: confirm_and_run(self, go.cmd_disable_service(u)))
+            sf2.addRow(label, self._hbox(on, off))
+        page.addWidget(svc_box)
+        page.addStretch(1)
+
+        # ================================================================ 6) Profiller & Snapshot
+        page = self._page(_("Profiller & Snapshot"), "document-save", theme.VIOLET)
+
+        prof_box = QGroupBox(_("Profiller"))
+        pf2 = QFormLayout(prof_box)
+        self.profile_combo = QComboBox()
+        prof_row = QHBoxLayout()
+        save_p = QPushButton(_("Mevcut durumu kaydet"))
+        save_p.clicked.connect(self._profile_save)
+        apply_p = QPushButton(_("Uygula"))
+        theme.accent_button(apply_p)
+        apply_p.clicked.connect(self._profile_apply)
+        del_p = QPushButton(_("Sil"))
+        del_p.clicked.connect(self._profile_delete)
+        for b in (save_p, apply_p, del_p):
+            prof_row.addWidget(b)
+        prof_row.addStretch(1)
+        pf2.addRow(_("Profil:"), self.profile_combo)
+        wrap = QWidget()
+        wrap.setLayout(prof_row)
+        pf2.addRow(wrap)
+        page.addWidget(prof_box)
+        self._refresh_profiles()
+
         snap_box = QGroupBox(_("Anlık Görüntü (Snapshot) & Geri Yükle"))
         snap_lay = QFormLayout(snap_box)
-        snap_info = QLabel(
+        snap_info = QLabel(_(
             "Optimizasyon uygulamadan önce mevcut sistem ayarlarını kaydedin. "
             "Sorun olursa tek tıkla önceki duruma dönün."
-        )
+        ))
         snap_info.setWordWrap(True)
         snap_lay.addRow(snap_info)
         snap_row = QHBoxLayout()
@@ -229,77 +320,33 @@ class GameModeTab(QWidget):
         snap_btn_row = QHBoxLayout()
         for b in (snap_restore_btn, snap_delete_btn, snap_list_btn):
             snap_btn_row.addWidget(b)
-        snap_btn_wrap = QWidget(); snap_btn_wrap.setLayout(snap_btn_row)
+        snap_btn_row.addStretch(1)
+        snap_btn_wrap = QWidget()
+        snap_btn_wrap.setLayout(snap_btn_row)
         snap_lay.addRow(snap_btn_wrap)
-        root.addWidget(snap_box)
+        page.addWidget(snap_box)
+        page.addStretch(1)
         self._refresh_snapshots()
-
-        # --- Paket kurulum kısayolları
-        pkg_box = QGroupBox(_("Eksik paketleri kur (CachyOS / Arch)"))
-        pf = QFormLayout(pkg_box)
-        meta_btn = QPushButton(_("cachyos-gaming-meta + cachyos-gaming-applications"))
-        meta_btn.clicked.connect(lambda: confirm_and_run(self,
-            go.install_packages_command(["cachyos-gaming-meta", "cachyos-gaming-applications"])))
-        pf.addRow(meta_btn)
-        scx_btn = QPushButton(_("scx-scheds + scx_loader"))
-        scx_btn.clicked.connect(lambda: confirm_and_run(self, go.install_packages_command(["scx-scheds"])))
-        pf.addRow(scx_btn)
-        misc_btn = QPushButton(_("gamemode + gamescope + mangohud"))
-        misc_btn.clicked.connect(lambda: confirm_and_run(self,
-            go.install_packages_command(["gamemode", "lib32-gamemode", "gamescope", "mangohud", "lib32-mangohud"])))
-        pf.addRow(misc_btn)
-        ananicy_btn = QPushButton(_("ananicy-cpp (oyun süreçlerine otomatik öncelik)"))
-        ananicy_btn.clicked.connect(lambda: confirm_and_run(self,
-            go.install_packages_command(["ananicy-cpp", "cachyos-ananicy-rules-git"])))
-        pf.addRow(ananicy_btn)
-        proton_btn = QPushButton(_("proton-cachyos (Steam'de seçilebilir hale gelir)"))
-        proton_btn.clicked.connect(lambda: confirm_and_run(self,
-            go.install_packages_command(["proton-cachyos"])))
-        pf.addRow(proton_btn)
-        root.addWidget(pkg_box)
-
-        # --- Servisler
-        svc_box = QGroupBox(_("Servisler"))
-        sf2 = QFormLayout(svc_box)
-        for unit, label in [
-            ("scx_loader.service", "scx_loader"),
-            ("ananicy-cpp.service", "ananicy-cpp"),
-            ("irqbalance.service", "irqbalance"),
-            ("power-profiles-daemon.service", "power-profiles-daemon"),
-        ]:
-            on = QPushButton(_("Aç"))
-            on.clicked.connect(lambda _c=False, u=unit: confirm_and_run(self, go.cmd_enable_service(u)))
-            off = QPushButton(_("Kapat"))
-            off.clicked.connect(lambda _c=False, u=unit: confirm_and_run(self, go.cmd_disable_service(u)))
-            sf2.addRow(label, self._hbox(on, off))
-        root.addWidget(svc_box)
-
-        # --- Profiller
-        prof_box = QGroupBox(_("Profiller"))
-        pf2 = QFormLayout(prof_box)
-        self.profile_combo = QComboBox()
-        prof_row = QHBoxLayout()
-        save_p = QPushButton(_("Mevcut durumu kaydet"))
-        save_p.clicked.connect(self._profile_save)
-        apply_p = QPushButton(_("Uygula"))
-        apply_p.clicked.connect(self._profile_apply)
-        del_p = QPushButton(_("Sil"))
-        del_p.clicked.connect(self._profile_delete)
-        for b in (save_p, apply_p, del_p):
-            prof_row.addWidget(b)
-        pf2.addRow(_("Profil:"), self.profile_combo)
-        wrap = QWidget(); wrap.setLayout(prof_row)
-        pf2.addRow(wrap)
-        root.addWidget(prof_box)
-        self._refresh_profiles()
-
-        root.addStretch(1)
 
         self._recommendations: list[go.Recommendation] = []
         self._worker: GameStatusWorker | None = None
         self._last_status = None
         self._pending_score: int | None = None
         self.reload()
+
+    def _page(self, title: str, icon_name: str, color: str) -> QVBoxLayout:
+        """Kaydırılabilir alt sekme sayfası oluşturur ve iç yerleşimini döndürür."""
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        container = QWidget()
+        lay = QVBoxLayout(container)
+        lay.setContentsMargins(12, 12, 12, 12)
+        lay.setSpacing(10)
+        scroll.setWidget(container)
+        # QTabBar "&" karakterini mnemonic olarak yorumlar; başlıkta kaçışlayarak koru.
+        self.subtabs.addTab(scroll, theme.tab_icon(icon_name, color), title.replace("&", "&&"))
+        return lay
 
     def _hbox(self, *widgets) -> QWidget:
         w = QWidget(); h = QHBoxLayout(w); h.setContentsMargins(0, 0, 0, 0)
@@ -341,7 +388,11 @@ class GameModeTab(QWidget):
 
         def row(k, v):
             # Satır etiketlerini çeviri anahtarları üzerinden göster
-            self.status_form.addRow(QLabel(f"<b>{_(k)}</b>"), QLabel(str(v) if v != "" else "—"))
+            lbl_k = QLabel(f"<b>{_(k)}</b>")
+            lbl_v = QLabel(str(v) if v != "" else "—")
+            lbl_v.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            lbl_v.setWordWrap(True)
+            self.status_form.addRow(lbl_k, lbl_v)
 
         row("Kernel", f"{st.kernel}  " + ("✓ CachyOS" if st.is_cachyos_kernel else ""))
         if st.cachyos_kernel_pkg:

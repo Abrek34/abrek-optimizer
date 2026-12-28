@@ -4,6 +4,7 @@ from __future__ import annotations
 import contextlib
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -105,6 +106,21 @@ def _detect_desktop_env() -> str:
     return os.environ.get("DESKTOP_SESSION", "")
 
 
+def _kwin_config(key: str) -> str:
+    """kwinrc [Compositing] bölümünden anahtar okur (kreadconfig6/5)."""
+    tool = shutil.which("kreadconfig6") or shutil.which("kreadconfig5")
+    if not tool:
+        return ""
+    try:
+        r = subprocess.run(
+            [tool, "--file", "kwinrc", "--group", "Compositing", "--key", key],
+            capture_output=True, text=True, timeout=3, env=_C_ENV,
+        )
+        return (r.stdout or "").strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
 def _pipewire_rt_active() -> bool:
     """PipeWire daemon RT priority alıyor mu?"""
     try:
@@ -183,6 +199,11 @@ def read_status() -> Status:
     # Masaüstü ortamı
     st.compositor = os.environ.get("XDG_SESSION_TYPE", "") or "unknown"
     st.desktop_env = _detect_desktop_env()
+
+    # KWin (KDE) compositing ayarları — AllowTearing ve LatencyPolicy
+    if st.is_kde:
+        st.kwin_allow_tearing = _kwin_config("AllowTearing").lower() == "true"
+        st.kwin_latency_policy = _kwin_config("LatencyPolicy")
 
     # PipeWire RT
     st.pipewire_rt = _pipewire_rt_active()

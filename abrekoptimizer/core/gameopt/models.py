@@ -35,6 +35,8 @@ class Status:
     compositor: str = ""                   # wayland / x11 / unknown
     desktop_env: str = ""                  # KDE / GNOME / ...
     kwin_triple_buffer: str = ""           # bilinmiyorsa boş
+    kwin_allow_tearing: bool = False       # kwinrc Compositing/AllowTearing
+    kwin_latency_policy: str = ""          # kwinrc Compositing/LatencyPolicy (boş = varsayılan)
     pipewire_rt: bool = False              # PipeWire RT priority?
     # paketler
     has_gamemode: bool = False

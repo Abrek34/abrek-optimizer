@@ -14,15 +14,41 @@ def pkgmgr():
     return PackageManager.detect()
 
 
-def test_main_window_has_seven_tabs(qtbot, pkgmgr):
+def test_main_window_has_ten_tabs(qtbot, pkgmgr):
     from abrekoptimizer.ui.main_window import MainWindow
     w = MainWindow(pkgmgr)
     qtbot.addWidget(w)
     tabs = w.findChild(QTabWidget)
     assert tabs is not None
-    assert tabs.count() == 9
+    assert tabs.count() == 10
+    labels = [tabs.tabText(i) for i in range(tabs.count())]
+    assert "Oyun Profilleri" in labels
     # worker'ların bitmesini bekle (kapatırken abort olmaması için)
     qtbot.wait(2000)
+
+
+def test_main_window_remembers_tab_and_has_view_menu(qtbot, pkgmgr, tmp_path, monkeypatch):
+    from abrekoptimizer import i18n
+    from abrekoptimizer.ui.main_window import MainWindow, load_ui_state, save_ui_state
+
+    monkeypatch.setattr(i18n, "CONFIG_DIR", tmp_path)
+    save_ui_state({"geometry": "", "tab": 4})
+    w = MainWindow(pkgmgr)
+    qtbot.addWidget(w)
+    assert w.tabs.currentIndex() == 4
+    # Görünüm menüsü: 10 sekme + Ctrl+1..Ctrl+0 kısayolları
+    view_menu = next(a.menu() for a in w.menuBar().actions() if a.text() == "Görünüm")
+    acts = view_menu.actions()
+    assert len(acts) == 10
+    assert [a.shortcut().toString() for a in acts] == [f"Ctrl+{(i + 1) % 10}" for i in range(10)]
+    # Sekme ipucu kısayolu gösterir
+    assert "Ctrl+5" in w.tabs.tabToolTip(4)
+    # Sekme değiştirip kapatınca durum kaydedilir
+    w.tabs.setCurrentIndex(7)
+    w.close()
+    state = load_ui_state()
+    assert state["tab"] == 7
+    assert isinstance(state.get("geometry"), str) and state["geometry"]
 
 
 def test_gamemode_health_score(qtbot, pkgmgr):
