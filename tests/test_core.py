@@ -153,6 +153,61 @@ class TestGameOptNewSanitize(unittest.TestCase):
             gameopt.cmd_amd_gpu_perf_level("high`id`")
 
 
+class TestRecommendations(unittest.TestCase):
+    def test_scx_basename_variants(self):
+        self.assertEqual(gameopt.scx_basename("bpfland_1.1.4_x86_64_unknown_linux_gnu"), "bpfland")
+        self.assertEqual(gameopt.scx_basename("scx_bpfland"), "bpfland")
+        self.assertEqual(gameopt.scx_basename("scx_lavd"), "lavd")
+        self.assertEqual(gameopt.scx_basename(""), "")
+
+    def _recs(self, **kw):
+        import unittest.mock as mock
+
+        from abrekoptimizer.core.gameopt import recommendations as rec_mod
+
+        base = dict(
+            cpu_governor="performance", power_profile="performance",
+            gpu_vendor="Intel", tcp_cc="bbr", tcp_qdisc="fq",
+            swappiness=180, zram_active=True, vm_max_map_count=1048576,
+            thp="madvise", pipewire_rt=True,
+            has_scx_loader=True, scx_loader_service="active",
+            has_gamemode=True, has_mangohud=True, has_gamescope=True,
+        )
+        base.update(kw)
+        st = gameopt.Status(**base)
+        with mock.patch.object(rec_mod, "ppd_available_profiles", return_value={"performance"}), \
+                mock.patch.object(rec_mod, "has", return_value=False):
+            return rec_mod.recommended_for_competitive_fps(st)
+
+    def test_scx_versioned_running_is_not_warned(self):
+        # sysfs adı sürüm ekli gelse bile bpfland çalışıyorsa uyarı üretilmez.
+        recs = self._recs(scx_running="bpfland_1.1.4_x86_64_unknown_linux_gnu")
+        self.assertEqual([r for r in recs if "scx" in r.title.lower()], [])
+        recs = self._recs(scx_running="scx_lavd")
+        self.assertEqual([r for r in recs if "scx" in r.title.lower()], [])
+
+    def test_scx_missing_explains_reason(self):
+        recs = self._recs(scx_running="", scx_loader_service="inactive")
+        scx = [r for r in recs if r.title == "scx_bpfland Gaming scheduler"]
+        self.assertEqual(len(scx), 1)
+        self.assertEqual(scx[0].severity, "warn")
+        self.assertIn("scx_loader servisi kapalı", scx[0].rationale)
+        self.assertIn("devre dışı", scx[0].rationale)
+
+    def test_other_scx_warns_with_current_name(self):
+        recs = self._recs(scx_running="rusty_1.0.0_x86_64")
+        scx = [r for r in recs if r.title == "scx_bpfland Gaming scheduler"]
+        self.assertEqual(len(scx), 1)
+        self.assertIn("scx_rusty", scx[0].rationale)
+
+    def test_amd_gpu_warning_explains_cause(self):
+        recs = self._recs(gpu_vendor="AMD")
+        amd = [r for r in recs if "AMD GPU" in r.title]
+        self.assertEqual(len(amd), 1)
+        self.assertIn("auto", amd[0].rationale)
+        self.assertIn("oturumluk", amd[0].rationale.lower())
+
+
 class TestCleanerSymlink(unittest.TestCase):
     def test_symlink_not_followed(self):
         """Symlink'in hedefi silinmemeli; freed link boyutu kadar olmalı."""

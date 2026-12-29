@@ -1,7 +1,7 @@
 """Öneri üretimi."""
 from __future__ import annotations
 
-from ._helpers import has, ppd_available_profiles
+from ._helpers import has, ppd_available_profiles, scx_basename
 from .commands import (
     cmd_amd_gpu_perf_level,
     cmd_amd_x3d_mode,
@@ -40,8 +40,9 @@ def recommended_for_competitive_fps(st: Status) -> list[Recommendation]:
             and has("powerprofilesctl")):
         recs.append(Recommendation(
             "Güç profilini 'performance' yap",
-            "Düşük gecikme + maksimum frekans. "
-            "Oyunda 'game-performance %command%' kullanırsan otomatik aktif olur.",
+            f"Şu an '{st.power_profile}'. 'performance' profili düşük gecikme ve maksimum "
+            "frekans sağlar; oyun sırasında CPU'nun güç tasarrufuna girip FPS düşürmesini engeller. "
+            "Steam'de 'game-performance %command%' kullanırsan otomatik devreye girer.",
             [cmd_power_profile("performance")],
             "critical",
         ))
@@ -61,8 +62,8 @@ def recommended_for_competitive_fps(st: Status) -> list[Recommendation]:
         # ama yine de FPS dip'lerini azaltmak için performance daha güvenli
         recs.append(Recommendation(
             "CPU governor: performance",
-            f"Şu an '{st.cpu_governor}'. 'performance' frekansı sabit yüksekte tutar; "
-            "1% low FPS değerlerini iyileştirir.",
+            f"Şu an '{st.cpu_governor}'. 'performance' governor frekansı sabit yüksekte tutar; "
+            "oyunlarda 1% low FPS değerlerini iyileştirir ve anlık takılmaları azaltır.",
             [cmd_set_governor("performance")],
             "critical",
         ))
@@ -71,28 +72,45 @@ def recommended_for_competitive_fps(st: Status) -> list[Recommendation]:
     if "amd-pstate" in (st.cpu_driver or "") and st.epp and st.epp != "performance":
         recs.append(Recommendation(
             "AMD EPP: performance",
-            f"amd-pstate-epp tercihi şu an '{st.epp}'. 'performance' yapınca CPU clock'ları "
-            "oyun süresince yukarıda kalır.",
+            f"amd-pstate-epp tercihi şu an '{st.epp}'. 'performance' yapınca CPU clock'ları oyun "
+            "süresince yukarıda kalır; düşük frekansa düşüşten kaynaklanan takılmalar azalır.",
             [cmd_set_epp("performance")],
             "critical",
         ))
 
     # 4) Scheduler önerisi — WARN
-    if st.has_scx_loader and st.scx_running not in ("scx_bpfland", "scx_lavd"):
+    # sysfs adı "bpfland_1.1.4_x86_64_unknown_linux_gnu" gibi sürüm ekli olabilir.
+    scx_name = scx_basename(st.scx_running)
+    if st.has_scx_loader and scx_name not in ("bpfland", "lavd"):
+        if scx_name:
+            reason = (
+                f"Şu an 'scx_{scx_name}' çalışıyor; oyunlarda daha fazla FPS dalgalanması ve "
+                "mikro takılmaya yol açabilir. "
+            )
+        elif st.scx_loader_service in ("inactive", "failed", "missing"):
+            reason = (
+                "scx_loader servisi kapalı olduğu için sched-ext oyun zamanlayıcısı devre dışı; "
+                "arka plan görevleri CPU'yu oyunla paylaşır, 1% low FPS düşer ve mikro takılmalar artar. "
+            )
+        else:
+            reason = (
+                "scx_loader açık ama çalışan bir scx scheduler yok; sched-ext oyun zamanlayıcısı "
+                "devre dışı olduğu için oyunlarda CPU zamanlama avantajı kullanılmıyor. "
+            )
         recs.append(Recommendation(
             "scx_bpfland Gaming scheduler",
-            "2026/05 itibariyle hybrid CPU'larda en stabil sched-ext seçeneği. "
-            "scx_lavd'da bilinen bellek sızıntısı (#3340) var, bpfland tercih et.",
+            reason + "scx_bpfland hybrid CPU'larda en stabil seçenek; scx_lavd'da bilinen "
+            "bellek sızıntısı (#3340) var.",
             [cmd_scx_set_scheduler("scx_bpfland", "gaming")],
             "warn",
         ))
 
     # 5) BBR + fq — WARN (online oyunlar için)
-    if st.tcp_cc not in ("bbr", "bbr3"):
+    if st.tcp_cc not in ("bbr", "bbr3") or st.tcp_qdisc != "fq":
         recs.append(Recommendation(
             "TCP BBR + fq qdisc (online oyun gecikmesi)",
-            f"Şu an '{st.tcp_cc or 'bilinmiyor'}'. BBR + fq paket jitter'ı azaltır; "
-            "CS2 / Valorant gibi rekabetçi oyunlarda gözle görülür fark yaratır.",
+            f"Şu an '{st.tcp_cc or 'bilinmiyor'} / {st.tcp_qdisc or 'bilinmiyor'}'. BBR + fq paket "
+            "jitter'ı ve ping dalgalanmasını azaltır; CS2 / Valorant gibi online oyunlarda gecikmeyi düşürür.",
             [cmd_enable_bbr(persist=True)],
             "warn",
         ))
@@ -143,18 +161,19 @@ def recommended_for_competitive_fps(st: Status) -> list[Recommendation]:
     if st.gpu_vendor == "NVIDIA" and has("nvidia-settings"):
         recs.append(Recommendation(
             "NVIDIA: Prefer Maximum Performance",
-            "PowerMizer'ı maksimum performansta sabitler. Sadece oturum boyunca; "
+            "NVIDIA sürücüsü varsayılan olarak boşta/oyun sırasında GPU gücünü kısabilir; bu ayar "
+            "PowerMizer'ı maksimum performansta sabitler. Oturumluktur (yeniden başlatmada sıfırlanır); "
             "kalıcı için autostart girdisi gerekir.",
             [cmd_nvidia_max_perf()],
             "warn",
         ))
 
-    # 10) AMD GPU performans seviyesi — INFO
+    # 10) AMD GPU performans seviyesi — WARN
     if st.gpu_vendor == "AMD":
         recs.append(Recommendation(
             "AMD GPU: power_dpm_force_performance_level=high",
-            "GPU clock'larını oyun süresince yukarıda tutar. Düşük güçten dolayı oluşan "
-            "stutter'ları engeller.",
+            "AMD GPU güç seviyesi 'auto' kaldığında oyun sırasında clock'lar düşebilir; bu da düşük FPS "
+            "ve stutter yapar. 'high' clock'ları yukarıda tutar. Oturumluktur (yeniden başlatmada sıfırlanır).",
             [cmd_amd_gpu_perf_level("high")],
             "warn",
         ))
@@ -163,7 +182,8 @@ def recommended_for_competitive_fps(st: Status) -> list[Recommendation]:
     if st.has_ananicy_cpp and st.ananicy_service != "active":
         recs.append(Recommendation(
             "ananicy-cpp servisini aç",
-            "Oyun süreçlerine otomatik yüksek öncelik (nice / scheduler) verir.",
+            "ananicy-cpp servisi kapalı olduğu için oyun süreçlerine otomatik yüksek öncelik "
+            "(nice / scheduler) verilmiyor; arka plan görevleri CPU'yu oyunla paylaşır ve mikro takılmalar artabilir.",
             [cmd_enable_service("ananicy-cpp.service")],
             "info",
         ))
@@ -175,8 +195,8 @@ def recommended_for_competitive_fps(st: Status) -> list[Recommendation]:
             kwin_cmds.append(cmd_kwin_latency_policy("ExtremelyLow"))
         recs.append(Recommendation(
             "KWin AllowTearing aç (Wayland + VRR)",
-            "Wayland'de compositor kapatılamaz; bunun yerine AllowTearing açarak "
-            "oyunlarda V-Sync benzeri gecikmeyi atlatırsın. VRR monitör varsa şart.",
+            "Şu an kapalı. Wayland'de compositor kapatılamadığı için V-Sync benzeri ek gecikme oluşur; "
+            "AllowTearing + LatencyPolicy=ExtremelyLow bunu azaltır (VRR monitörlerde önemli).",
             kwin_cmds,
             "info",
         ))
@@ -185,8 +205,8 @@ def recommended_for_competitive_fps(st: Status) -> list[Recommendation]:
     if st.ppd_service in ("inactive", "failed", "missing") and has("powerprofilesctl"):
         recs.append(Recommendation(
             "power-profiles-daemon servisini aç",
-            "PPD kapalıyken 'powerprofilesctl set' çalışmaz; 'game-performance' wrapper'ı da "
-            "etkisiz kalır.",
+            "PPD servisi kapalı olduğu için 'powerprofilesctl set' çalışmaz; 'game-performance' wrapper'ı da "
+            "etkisiz kalır. Servis açılınca güç profili otomatik değiştirilebilir.",
             [cmd_enable_service("power-profiles-daemon.service")],
             "warn",
         ))
@@ -205,9 +225,8 @@ def recommended_for_competitive_fps(st: Status) -> list[Recommendation]:
     if st.thp == "always":
         recs.append(Recommendation(
             "THP: madvise'e dön (always yerine)",
-            "'always' modunda kernel her alokasyonda hugepage arayarak "
-            "gecikme sıçramaları (latency spike) yaratabilir. 'madvise' aynı "
-            "faydayı daha kontrollü verir.",
+            "Şu an 'always'. Kernel her bellek ayırmada hugepage aradığı için oyunlarda gecikme "
+            "sıçramaları (latency spike) ve stutter oluşabilir; 'madvise' aynı faydayı daha kontrollü verir.",
             [cmd_set_thp("madvise")],
             "warn",
         ))
@@ -216,8 +235,8 @@ def recommended_for_competitive_fps(st: Status) -> list[Recommendation]:
     if not st.pipewire_rt:
         recs.append(Recommendation(
             "PipeWire RT önceliği",
-            "Ses sunucusuna gerçek zamanlı öncelik verir; oyunda ses "
-            "takılmalarını ve çatlama seslerini azaltır.",
+            "PipeWire gerçek zamanlı öncelik almadığı için yoğun oyunlarda ses takılmaları ve "
+            "çatlamalar olabilir. Bu ayar ses sunucusuna RT önceliği verir (yeniden oturum açmak gerekebilir).",
             [cmd_pipewire_rt()],
             "info",
         ))

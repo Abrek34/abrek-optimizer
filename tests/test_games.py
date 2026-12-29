@@ -215,6 +215,9 @@ def test_ananicy_conflict_and_scx():
     assert scx.state(_status(has_scx_loader=False, scx_running="")) == tweaks.STATE_NA
     assert scx.state(_status(has_scx_loader=True, scx_running="scx_lavd")) == tweaks.STATE_NEEDED
     assert scx.state(_status(has_scx_loader=True, scx_running="scx_bpfland")) == tweaks.STATE_OK
+    # sysfs sürüm ekli ad döndürebilir: bpfland_1.1.4_x86_64_unknown_linux_gnu → bpfland
+    assert scx.state(_status(has_scx_loader=True, scx_running="bpfland_1.1.4_x86_64_unknown_linux_gnu")) == tweaks.STATE_OK
+    assert scx.state(_status(has_scx_loader=True, scx_running="rusty_1.0.0_x86_64")) == tweaks.STATE_NEEDED
 
 
 def test_shader_cache_env_tweak(tmp_path, monkeypatch):

@@ -53,6 +53,19 @@ def ppd_available_profiles() -> set[str]:
     return profs
 
 
+def scx_basename(running: str) -> str:
+    """Çalışan scx scheduler'ın kısa adı (bpfland, lavd, rusty...).
+
+    ``/sys/kernel/sched_ext/root/ops`` sürüm ekli dönebilir:
+    ``bpfland_1.1.4_x86_64_unknown_linux_gnu`` → ``bpfland``;
+    ``scx_bpfland`` → ``bpfland``.
+    """
+    name = (running or "").strip().lower()
+    if name.startswith("scx_"):
+        name = name[4:]
+    return name.split("_", 1)[0].split(" ", 1)[0]
+
+
 def pkg_installed(name: str) -> bool:
     """pacman/dpkg/rpm üzerinde paket kurulu mu?"""
     if has("pacman"):

@@ -84,11 +84,11 @@ def test_overview_health_card_details_and_navigation(qtbot, pkgmgr, tmp_path, mo
 
     # Kartta gösterilecek öneriler: 1 kritik + 3 uyarı + 1 bilgi → skor 70.
     recs = [
-        go.Recommendation("Kritik governor", "x", [], "critical"),
-        go.Recommendation("Uyarı scheduler", "x", [], "warn"),
-        go.Recommendation("Uyarı THP", "x", [], "warn"),
-        go.Recommendation("Uyarı BBR", "x", [], "warn"),
-        go.Recommendation("Bilgi zram", "x", [], "info"),
+        go.Recommendation("Kritik governor", "Kritik açıklama", [], "critical"),
+        go.Recommendation("Uyarı scheduler", "Zamanlayıcı kapalı", [], "warn"),
+        go.Recommendation("Uyarı THP", "THP always modu", [], "warn"),
+        go.Recommendation("Uyarı BBR", "BBR jitter", [], "warn"),
+        go.Recommendation("Bilgi zram", "zram kapalı", [], "info"),
     ]
     monkeypatch.setattr(go, "recommended_for_competitive_fps", lambda st: recs)
 
@@ -112,19 +112,27 @@ def test_overview_health_card_details_and_navigation(qtbot, pkgmgr, tmp_path, mo
     assert "1 bilgi" in overview.score_lbl.text()
     details = overview.score_details.text()
     assert overview.score_details.isVisibleTo(overview)
-    for title in ("Kritik governor", "Uyarı scheduler", "Uyarı THP", "Uyarı BBR"):
-        assert title in details
+    for text in ("Kritik governor", "Kritik açıklama", "Uyarı scheduler", "Zamanlayıcı kapalı",
+                 "Uyarı THP", "THP always modu", "Uyarı BBR", "BBR jitter"):
+        assert text in details
+    # Bilgi önerisi kartta satır olarak listelenmez; ipucunda açıklamasıyla yer alır.
     tip = overview.score_card.toolTip()
-    for title in ("Kritik governor", "Uyarı THP", "Bilgi zram"):
-        assert title in tip
+    for text in ("Kritik governor", "Kritik açıklama", "Uyarı THP", "Bilgi zram", "zram kapalı"):
+        assert text in tip
+    assert "Bilgi zram" not in details
 
     # Kartta 4'ten fazla öneri varsa "+N öneri daha…" özeti çıkar.
-    many = [go.Recommendation(f"Uyarı {i}", "x", [], "warn") for i in range(6)]
+    many = [go.Recommendation(f"Uyarı {i}", f"Sebep {i}", [], "warn") for i in range(6)]
     many_html = overview._details_html([], many)
     assert "+2 öneri daha…" in many_html
     assert "Uyarı 5" not in many_html
     assert overview._details_html([], []) == ""
     assert "Kritik veya uyarı yok" in overview._counts_html(0, 0, 0)
+
+    # Başlık/açıklamadaki HTML karakterleri kaçışlanır.
+    esc_html = overview._details_html([], [go.Recommendation("A<b>", "x & <script>", [], "warn")])
+    assert "A&lt;b&gt;" in esc_html and "x &amp; &lt;script&gt;" in esc_html
+    assert "<script>" not in esc_html
 
     # Kart tıklanınca Oyun Modu → Öneriler alt sekmesine gidilir.
     game.subtabs.setCurrentIndex(2)

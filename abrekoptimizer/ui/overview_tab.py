@@ -254,13 +254,7 @@ class OverviewTab(QWidget):
         details_html = self._details_html(crit_recs, warn_recs)
         self.score_details.setText(details_html)
         self.score_details.setVisible(bool(details_html))
-        tip = [_("Puan = 100 − 15×kritik − 5×uyarı. Ayrıntılar için tıklayın.")]
-        for label, recs_list in ((_("Kritik:"), crit_recs), (_("Uyarılar:"), warn_recs), (_("Bilgi:"), info_recs)):
-            if recs_list:
-                tip.append("")
-                tip.append(label)
-                tip.extend(f"• {r.title}" for r in recs_list)
-        self.score_card.setToolTip("\n".join(tip))
+        self.score_card.setToolTip(self._tooltip_html(crit_recs, warn_recs, info_recs))
         tone = "good" if score >= 85 else "warn" if score >= 60 else "bad"
         theme.set_prop(self.score_bar, "tone", tone)
         self.score_bar.setValue(score)
@@ -282,18 +276,46 @@ class OverviewTab(QWidget):
 
     @staticmethod
     def _details_html(crit_recs, warn_recs) -> str:
+        """Kritik/uyarı önerilerini başlık + açıklama (neden?) olarak biçimlendirir."""
         items = [(r, theme.DANGER) for r in crit_recs] + [(r, theme.WARN) for r in warn_recs]
         parts = []
         for r, color in items[:_DETAIL_LIMIT]:
             parts.append(
-                "<div style='margin-top: 1px;'>"
+                "<div style='margin-top: 5px;'>"
                 f"<span style='color: {color}; font-weight: 800;'>●</span> "
-                f"<span style='color: {theme.TEXT_SOFT};'>{html.escape(r.title)}</span></div>"
+                f"<span style='color: {theme.TEXT}; font-weight: 700; font-size: 12px;'>"
+                f"{html.escape(r.title)}</span>"
+                f"<div style='margin-left: 13px; margin-top: 1px; color: {theme.TEXT_MUTED};'>"
+                f"{html.escape(r.rationale)}</div></div>"
             )
         extra = len(items) - _DETAIL_LIMIT
         if extra > 0:
             parts.append(
-                f"<div style='margin-top: 1px; color: {theme.TEXT_MUTED};'>"
+                f"<div style='margin-top: 4px; color: {theme.TEXT_MUTED};'>"
                 f"{_('+{n} öneri daha…').format(n=extra)}</div>"
             )
         return "".join(parts)
+
+    @staticmethod
+    def _tooltip_html(crit_recs, warn_recs, info_recs) -> str:
+        """Kart ipucu: tüm öneriler başlık + açıklama ile (zengin metin, satır kaydırmalı)."""
+        parts = [
+            f"<p style='margin: 0 0 4px 0;'>"
+            f"{html.escape(_('Puan = 100 − 15×kritik − 5×uyarı. Ayrıntılar için tıklayın.'))}</p>"
+        ]
+        for heading, recs_list, color in (
+            (_("Kritik:"), crit_recs, theme.DANGER),
+            (_("Uyarılar:"), warn_recs, theme.WARN),
+            (_("Bilgi:"), info_recs, theme.INFO),
+        ):
+            if not recs_list:
+                continue
+            parts.append(
+                f"<p style='margin: 6px 0 0 0; color: {color}; font-weight: 700;'>{html.escape(heading)}</p>"
+            )
+            for r in recs_list:
+                parts.append(
+                    "<p style='margin: 3px 0 0 0;'>"
+                    f"• <b>{html.escape(r.title)}</b><br/>{html.escape(r.rationale)}</p>"
+                )
+        return "<qt>" + "".join(parts) + "</qt>"

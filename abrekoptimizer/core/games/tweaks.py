@@ -261,7 +261,7 @@ TWEAK_LIST: tuple[Tweak, ...] = (
         category="cpu",
         severity="warn",
         commands_fn=lambda st: [go.cmd_scx_set_scheduler("scx_bpfland", "gaming")],
-        check_fn=lambda st: st.scx_running == "scx_bpfland",
+        check_fn=lambda st: go.scx_basename(st.scx_running) == "bpfland",
         applicable_fn=lambda st: st.has_scx_loader,
     ),
     Tweak(

@@ -2,7 +2,16 @@
 
 Alt modüllere ayrılmış yapı; mevcut API geriye dönük uyumlu olarak re-export edilir.
 """
-from ._helpers import _C_ENV, _read, _run, _safe_word, has, pkg_installed, ppd_available_profiles
+from ._helpers import (
+    _C_ENV,
+    _read,
+    _run,
+    _safe_word,
+    has,
+    pkg_installed,
+    ppd_available_profiles,
+    scx_basename,
+)
 from .commands import (
     cmd_amd_gpu_perf_level,
     cmd_amd_x3d_mode,
@@ -35,7 +44,7 @@ from .recommendations import recommended_for_competitive_fps
 __all__ = [
     "Status", "Recommendation",
     "read_status", "recommended_for_competitive_fps",
-    "has", "pkg_installed", "ppd_available_profiles",
+    "has", "pkg_installed", "ppd_available_profiles", "scx_basename",
     "_run", "_read", "_safe_word", "_C_ENV",
     "cmd_set_governor", "cmd_set_epp", "cmd_power_profile", "cmd_sysctl",
     "cmd_set_swappiness", "cmd_enable_bbr", "cmd_set_thp",
