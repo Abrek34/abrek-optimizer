@@ -1,7 +1,9 @@
 """Sistem özeti sekmesi."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QTimer
+import html
+
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QFormLayout,
     QFrame,
@@ -9,6 +11,8 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QProgressBar,
+    QPushButton,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -21,13 +25,37 @@ from abrekoptimizer.i18n import tr as _
 from abrekoptimizer.ui import theme
 from abrekoptimizer.ui.game_tab import GameStatusWorker
 
+# Sağlık kartında doğrudan gösterilecek en fazla kritik/uyarı önerisi sayısı.
+_DETAIL_LIMIT = 4
+
+
+class _ScoreCard(QFrame):
+    """Tıklanabilir sağlık skoru kartı."""
+
+    clicked = Signal()
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.clicked.emit()
+        super().mouseReleaseEvent(event)
+
 
 class OverviewTab(QWidget):
+    # Özet'teki sağlık kartından Oyun Modu → Öneriler sayfasına geçiş isteği.
+    recommendations_requested = Signal()
+
     def __init__(self):
         super().__init__()
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(10, 10, 10, 10)
-        layout.setSpacing(10)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        content = QWidget()
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(10, 6, 10, 6)
+        layout.setSpacing(8)
 
         # --- Canlı ölçerler (renk kodlu kartlar)
         grid = QHBoxLayout()
@@ -60,15 +88,35 @@ class OverviewTab(QWidget):
         iv.addStretch(1)
         top.addWidget(info_card, 3)
 
-        score_card = QFrame()
+        score_card = _ScoreCard()
+        self.score_card = score_card
         theme.make_card(score_card)
-        score_card.setMinimumWidth(190)
+        score_card.setMinimumWidth(280)
+        score_card.setCursor(Qt.CursorShape.PointingHandCursor)
+        score_card.setToolTip(_("Puan = 100 − 15×kritik − 5×uyarı. Ayrıntılar için tıklayın."))
+        score_card.clicked.connect(self.recommendations_requested)
         sv = QVBoxLayout(score_card)
         sv.setContentsMargins(14, 10, 14, 12)
         sv.setSpacing(4)
+
+        head = QHBoxLayout()
+        head.setContentsMargins(0, 0, 0, 0)
+        head.setSpacing(6)
         score_title = QLabel(_("Sağlık skoru"))
         score_title.setStyleSheet(f"color: {theme.ACCENT}; font-weight: 700; background: transparent;")
-        sv.addWidget(score_title)
+        head.addWidget(score_title)
+        head.addStretch(1)
+        self.score_link = QPushButton(_("Önerileri gör →"))
+        self.score_link.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.score_link.setToolTip(_("Oyun Modu → Öneriler sekmesini açar"))
+        self.score_link.setStyleSheet(
+            f"QPushButton {{ background: transparent; border: none; padding: 0; color: {theme.ACCENT};"
+            f" font-weight: 600; }} QPushButton:hover {{ color: {theme.ACCENT_HOVER}; }}"
+        )
+        self.score_link.clicked.connect(lambda: self.recommendations_requested.emit())
+        head.addWidget(self.score_link)
+        sv.addLayout(head)
+
         self.score_lbl = QLabel(_("Hesaplanıyor..."))
         self.score_lbl.setTextFormat(Qt.RichText)
         self.score_lbl.setWordWrap(True)
@@ -77,18 +125,28 @@ class OverviewTab(QWidget):
         self.score_bar = QProgressBar()
         self.score_bar.setRange(0, 100)
         self.score_bar.setTextVisible(False)
-        self.score_bar.setFixedHeight(10)
+        self.score_bar.setFixedHeight(8)
         self.score_bar.setProperty("tone", "warn")
         sv.addWidget(self.score_bar)
+        self.score_details = QLabel("")
+        self.score_details.setTextFormat(Qt.RichText)
+        self.score_details.setWordWrap(True)
+        self.score_details.setStyleSheet(
+            f"background: transparent; color: {theme.TEXT_SOFT}; font-size: 11px;"
+        )
+        self.score_details.setVisible(False)
+        sv.addWidget(self.score_details)
         sv.addStretch(1)
-        top.addWidget(score_card, 1)
+        top.addWidget(score_card, 2)
         layout.addLayout(top)
 
         self.status_box = QGroupBox(_("Sistem Durumu"))
         self.status_form = QFormLayout(self.status_box)
-        self.status_form.setVerticalSpacing(5)
+        self.status_form.setVerticalSpacing(2)
         layout.addWidget(self.status_box)
         layout.addStretch(1)
+        scroll.setWidget(content)
+        outer.addWidget(scroll)
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._tick_bars)
@@ -175,8 +233,10 @@ class OverviewTab(QWidget):
             recs = go.recommended_for_competitive_fps(st)
         except Exception:
             recs = []
-        crit = sum(1 for r in recs if r.severity == "critical")
-        warn = sum(1 for r in recs if r.severity == "warn")
+        crit_recs = [r for r in recs if r.severity == "critical"]
+        warn_recs = [r for r in recs if r.severity == "warn"]
+        info_recs = [r for r in recs if r.severity == "info"]
+        crit, warn = len(crit_recs), len(warn_recs)
         score = max(0, 100 - 15 * crit - 5 * warn)
         try:
             s = pm.snapshot()
@@ -185,12 +245,55 @@ class OverviewTab(QWidget):
             pass
         color = theme.score_color(score)
         self.score_lbl.setText(
-            f"<div style='font-size: 30px; font-weight: 800; color: {color};'>{score}"
-            f"<span style='font-size: 13px; font-weight: 500; color: {theme.TEXT_MUTED};'> / 100</span></div>"
-            f"<div style='font-size: 12px; color: {theme.TEXT_MUTED};'>"
-            + _("{crit} kritik, {warn} uyarı önerisi").format(crit=crit, warn=warn)
+            f"<div style='font-size: 26px; font-weight: 800; color: {color};'>{score}"
+            f"<span style='font-size: 12px; font-weight: 500; color: {theme.TEXT_MUTED};'> / 100</span></div>"
+            "<div style='font-size: 12px; margin-top: 2px;'>"
+            + self._counts_html(crit, warn, len(info_recs))
             + "</div>"
         )
+        details_html = self._details_html(crit_recs, warn_recs)
+        self.score_details.setText(details_html)
+        self.score_details.setVisible(bool(details_html))
+        tip = [_("Puan = 100 − 15×kritik − 5×uyarı. Ayrıntılar için tıklayın.")]
+        for label, recs_list in ((_("Kritik:"), crit_recs), (_("Uyarılar:"), warn_recs), (_("Bilgi:"), info_recs)):
+            if recs_list:
+                tip.append("")
+                tip.append(label)
+                tip.extend(f"• {r.title}" for r in recs_list)
+        self.score_card.setToolTip("\n".join(tip))
         tone = "good" if score >= 85 else "warn" if score >= 60 else "bad"
         theme.set_prop(self.score_bar, "tone", tone)
         self.score_bar.setValue(score)
+
+    @staticmethod
+    def _counts_html(crit: int, warn: int, info_n: int = 0) -> str:
+        sep = f"<span style='color: {theme.TEXT_MUTED};'> · </span>"
+        parts = []
+        if not crit and not warn:
+            parts.append(f"<span style='color: {theme.SUCCESS}; font-weight: 700;'>{_('Kritik veya uyarı yok')}</span>")
+        else:
+            crit_color = theme.DANGER if crit else theme.TEXT_MUTED
+            warn_color = theme.WARN if warn else theme.TEXT_MUTED
+            parts.append(f"<span style='color: {crit_color}; font-weight: 700;'>{_('{n} kritik').format(n=crit)}</span>")
+            parts.append(f"<span style='color: {warn_color}; font-weight: 700;'>{_('{n} uyarı').format(n=warn)}</span>")
+        if info_n:
+            parts.append(f"<span style='color: {theme.TEXT_MUTED};'>{_('{n} bilgi').format(n=info_n)}</span>")
+        return sep.join(parts)
+
+    @staticmethod
+    def _details_html(crit_recs, warn_recs) -> str:
+        items = [(r, theme.DANGER) for r in crit_recs] + [(r, theme.WARN) for r in warn_recs]
+        parts = []
+        for r, color in items[:_DETAIL_LIMIT]:
+            parts.append(
+                "<div style='margin-top: 1px;'>"
+                f"<span style='color: {color}; font-weight: 800;'>●</span> "
+                f"<span style='color: {theme.TEXT_SOFT};'>{html.escape(r.title)}</span></div>"
+            )
+        extra = len(items) - _DETAIL_LIMIT
+        if extra > 0:
+            parts.append(
+                f"<div style='margin-top: 1px; color: {theme.TEXT_MUTED};'>"
+                f"{_('+{n} öneri daha…').format(n=extra)}</div>"
+            )
+        return "".join(parts)

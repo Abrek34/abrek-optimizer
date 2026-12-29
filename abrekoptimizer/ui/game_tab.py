@@ -355,6 +355,10 @@ class GameModeTab(QWidget):
         h.addStretch(1)
         return w
 
+    def open_recommendations(self) -> None:
+        """Öneriler alt sekmesini açar."""
+        self.subtabs.setCurrentIndex(0)
+
     def reload(self):
         if self._worker and self._worker.isRunning():
             return

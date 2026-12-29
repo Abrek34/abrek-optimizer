@@ -67,6 +67,82 @@ def test_gamemode_health_score(qtbot, pkgmgr):
     qtbot.waitUntil(lambda: not (tab._worker and tab._worker.isRunning()), timeout=15000)
 
 
+def test_overview_health_card_details_and_navigation(qtbot, pkgmgr, tmp_path, monkeypatch):
+    from PySide6.QtCore import QObject, Qt, Signal
+
+    from abrekoptimizer import i18n
+    from abrekoptimizer.core import gameopt as go
+    from abrekoptimizer.ui import overview_tab as overview_mod
+    from abrekoptimizer.ui.main_window import MainWindow
+
+    monkeypatch.setattr(i18n, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(overview_mod.trend, "record_sample", lambda *a, **k: None)
+    w = MainWindow(pkgmgr)
+    qtbot.addWidget(w)
+    overview = w.tabs.widget(0)
+    game = w.tabs.widget(5)
+
+    # Kartta gösterilecek öneriler: 1 kritik + 3 uyarı + 1 bilgi → skor 70.
+    recs = [
+        go.Recommendation("Kritik governor", "x", [], "critical"),
+        go.Recommendation("Uyarı scheduler", "x", [], "warn"),
+        go.Recommendation("Uyarı THP", "x", [], "warn"),
+        go.Recommendation("Uyarı BBR", "x", [], "warn"),
+        go.Recommendation("Bilgi zram", "x", [], "info"),
+    ]
+    monkeypatch.setattr(go, "recommended_for_competitive_fps", lambda st: recs)
+
+    class _DummyWorker(QObject):
+        done = Signal(object)
+
+        def isRunning(self):  # closeEvent güvenliği için
+            return False
+
+    # Gerçek durum okuması bitsin, sonra sahte worker ile deterministik render et.
+    qtbot.waitUntil(lambda: not (overview._worker and overview._worker.isRunning()), timeout=15000)
+    dummy = _DummyWorker()
+    overview._worker = dummy
+    dummy.done.connect(overview._render)
+    dummy.done.emit(go.Status(kernel="6.12.0"))
+
+    assert overview.score_bar.value() == 70
+    assert "70" in overview.score_lbl.text()
+    assert "1 kritik" in overview.score_lbl.text()
+    assert "3 uyarı" in overview.score_lbl.text()
+    assert "1 bilgi" in overview.score_lbl.text()
+    details = overview.score_details.text()
+    assert overview.score_details.isVisibleTo(overview)
+    for title in ("Kritik governor", "Uyarı scheduler", "Uyarı THP", "Uyarı BBR"):
+        assert title in details
+    tip = overview.score_card.toolTip()
+    for title in ("Kritik governor", "Uyarı THP", "Bilgi zram"):
+        assert title in tip
+
+    # Kartta 4'ten fazla öneri varsa "+N öneri daha…" özeti çıkar.
+    many = [go.Recommendation(f"Uyarı {i}", "x", [], "warn") for i in range(6)]
+    many_html = overview._details_html([], many)
+    assert "+2 öneri daha…" in many_html
+    assert "Uyarı 5" not in many_html
+    assert overview._details_html([], []) == ""
+    assert "Kritik veya uyarı yok" in overview._counts_html(0, 0, 0)
+
+    # Kart tıklanınca Oyun Modu → Öneriler alt sekmesine gidilir.
+    game.subtabs.setCurrentIndex(2)
+    w.tabs.setCurrentIndex(0)
+    qtbot.mouseClick(overview.score_card, Qt.MouseButton.LeftButton)
+    assert w.tabs.currentIndex() == 5
+    assert game.subtabs.currentIndex() == 0
+
+    # "Önerileri gör →" bağlantısı da aynı yere götürür.
+    game.subtabs.setCurrentIndex(4)
+    w.tabs.setCurrentIndex(0)
+    qtbot.mouseClick(overview.score_link, Qt.MouseButton.LeftButton)
+    assert w.tabs.currentIndex() == 5
+    assert game.subtabs.currentIndex() == 0
+
+    w.close()
+
+
 def test_profiles_save_load_apply(tmp_path, monkeypatch, qtbot, pkgmgr):
     import abrekoptimizer.core.profiles as prof
     cfg = tmp_path / "abrek"

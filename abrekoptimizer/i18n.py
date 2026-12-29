@@ -411,7 +411,18 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "'{name}' snapshot'ı silinsin mi?": "Delete snapshot '{name}'?",
         "Canlı Durum": "Live Status",
         "Hesaplanıyor...": "Calculating...",
-        "{crit} kritik, {warn} uyarı önerisi": "{crit} critical, {warn} warning suggestions",
+        "{n} kritik": "{n} critical",
+        "{n} uyarı": "{n} warning",
+        "{n} bilgi": "{n} info",
+        "Kritik veya uyarı yok": "No critical or warning items",
+        "Kritik:": "Critical:",
+        "Uyarılar:": "Warnings:",
+        "Bilgi:": "Info:",
+        "+{n} öneri daha…": "+{n} more suggestions…",
+        "Önerileri gör →": "View suggestions →",
+        "Oyun Modu → Öneriler sekmesini açar": "Opens Game Mode → Recommendations tab",
+        "Puan = 100 − 15×kritik − 5×uyarı. Ayrıntılar için tıklayın.":
+            "Score = 100 − 15×critical − 5×warning. Click for details.",
     }
 }
 

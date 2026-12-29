@@ -220,13 +220,16 @@ class MainWindow(QMainWindow):
         """Sekmeleri güncel dille kurar; dil değişiminde yeniden kullanılır."""
         tabs = QTabWidget()
         tabs.setObjectName("mainTabs")
+        overview = OverviewTab()
+        game = GameModeTab()
+        overview.recommendations_requested.connect(lambda: self._open_recommendations(game))
         entries = [
-            (OverviewTab(), _("Özet"), "utilities-system-monitor", theme.ACCENT),
+            (overview, _("Özet"), "utilities-system-monitor", theme.ACCENT),
             (PackagesTab(self.pkgmgr), _("Paketler / Kaldırma"), "package-x-generic", theme.WARN),
             (CleanerTab(), _("Temizleme"), "user-trash", theme.SUCCESS),
             (AutostartTab(), _("Başlangıç"), "system-run", theme.VIOLET),
             (PerfTab(), _("Performans"), "utilities-system-monitor", theme.INFO),
-            (GameModeTab(), _("Oyun Modu"), "applications-games", theme.ACCENT),
+            (game, _("Oyun Modu"), "applications-games", theme.ACCENT),
             (GamesTab(), _("Oyun Profilleri"), "input-gaming", theme.ACCENT),
             (DiskTab(), _("Disk Analizi"), "drive-harddisk", theme.WARN),
             (ReportTab(), _("Rapor"), "x-office-document", theme.INFO),
@@ -237,6 +240,13 @@ class MainWindow(QMainWindow):
             key = (i + 1) % 10
             tabs.setTabToolTip(i, f"{label}  ·  Ctrl+{key}")
         return tabs
+
+    def _open_recommendations(self, game_tab: GameModeTab) -> None:
+        """Özet'teki sağlık kartından Oyun Modu → Öneriler sayfasına geçer."""
+        idx = self.tabs.indexOf(game_tab)
+        if idx >= 0:
+            self.tabs.setCurrentIndex(idx)
+        game_tab.open_recommendations()
 
     def _status_message(self) -> str:
         return f"{_('Paket yöneticisi')}: {self.pkgmgr.name}  |  {__app_name__} v{__version__}"
@@ -299,8 +309,13 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         # Pencere durumu (geometri + seçili sekme) sonraki açılış için kaydedilir.
         self._save_ui_state()
-        # Kapanırken arka plan okuma thread'lerinin bitmesini bekle; aksi halde Qt abort eder.
+        # Kapanırken zamanlayıcıları durdur (gizli pencerede yeni worker başlamasın) ve
+        # arka plan okuma thread'lerinin bitmesini bekle; aksi halde Qt abort eder.
         for child in self.findChildren(QWidget):
+            for attr in ("timer", "_status_timer"):
+                timer = getattr(child, attr, None)
+                if timer is not None:
+                    timer.stop()
             for attr in ("_worker", "worker"):
                 worker = getattr(child, attr, None)
                 if worker and worker.isRunning():

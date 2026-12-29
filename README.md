@@ -57,19 +57,21 @@ Linux için **Abrek Optimizer**: kaldırma + sistem temizleme + performans izlem
     (`compatdata/<appid>/pfx/.../*.ushaderprecache`) için boyut gösterimi ve güvenli temizlik.
 - **Yenilenen arayüz**: koyu tema (Fusion + QPalette + global QSS), özel SVG ikonlar (uygulama, sekme,
   onay kutusu, açılır ok), başlık kartı (sistem rozetleri: çekirdek, oturum, CPU, RAM), renk kodlu
-  özet ölçerleri ve sağlık skoru kartı.
+  özet ölçerleri ve sağlık skoru kartı. Kart; kritik/uyarı önerilerinin başlıklarını ve bilgi
+  önerisi sayısını doğrudan gösterir; karta veya "Önerileri gör →" bağlantısına tıklayınca
+  Oyun Modu → Öneriler sekmesi açılır.
 - **Oyun Modu alt sekmeleri**: uzun tek sayfa yerine 6 kaydırılabilir alt sekme —
   Öneriler · CPU & Güç · Bellek & Ağ · GPU & Masaüstü · Araçlar & Servisler · Profiller & Snapshot.
 - KWin `AllowTearing` ve `LatencyPolicy` artık gerçekten okunuyor; tearing zaten açıksa öneri tekrar
   üretilmiyor.
 - Türkçe / İngilizce arayüz çevirileri yeni sekmeler ve bileşenler için tamamlandı.
-- Testler: **86 test** (oyun kütüphanesi, launch oluşturucu/doğrulayıcı, tweak durum mantığı, Steam
+- Testler: **87 test** (oyun kütüphanesi, launch oluşturucu/doğrulayıcı, tweak durum mantığı, Steam
   kütüphanesi + shader önbelleği, tema, Oyun Profilleri sekmesi, kurulum betikleri ve kurulum GUI
   akışları) + ruff lint.
 
 ## Özellikler
 
-- **Özet**: CPU/RAM/GPU/Disk canlı ölçerleri, açık kalma/sıcaklık/yük bilgisi, sistem durumu ve sağlık skoru.
+- **Özet**: CPU/RAM/GPU/Disk canlı ölçerleri, açık kalma/sıcaklık/yük bilgisi, sistem durumu ve sağlık skoru. Sağlık kartı (`100 − 15×kritik − 5×uyarı`) kritik ve uyarı önerilerini başlıklarıyla listeler; tıklayınca Oyun Modu → Öneriler sekmesine gider.
 - **Paketler / Kaldırma**: Yüklü tüm paketleri listeler, arama yapar, çoklu seçimle kaldırır, yetim paketleri (`autoremove`) ve paket önbelleğini temizler. Arch'ta `pacman -Rns`, Debian'da `apt purge`, Fedora'da `dnf remove`, openSUSE'de `zypper rm --clean-deps`.
 - **Temizleme**: `~/.cache`, çöp kutusu, thumbnail önbelleği, tarayıcı cache'leri (Firefox/Chromium/Brave), `/tmp`, `journalctl` log'ları, paket yöneticisi cache'i (`/var/cache/...`). Önce **tara → boyutları gör → seç → temizle**.
 - **Başlangıç (Autostart)**: `~/.config/autostart` ve `/etc/xdg/autostart` altındaki `.desktop` girdilerini listeler, tek tıkla devre dışı bırakır (sistem girdileri için kullanıcı dizinine override yazar).
@@ -173,7 +175,7 @@ Kaynak `AbrekOptimizer.desktop` dosyası `Exec=abrek-optimizer` kullanır (place
 ## Testler
 
 ```bash
-QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q      # 86 test
+QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q      # 87 test
 ruff check abrekoptimizer/ tests/ installer.py
 ```
 
@@ -259,7 +261,7 @@ abrek-optimizer/
 │       ├── runtime.py      # komut çalıştırma yardımcıları
 │       ├── *_tab.py        # diğer sekme modülleri (packages, cleaner, perf, ...)
 │       └── charts.py       # zaman serisi grafiği
-├── tests/                  # pytest + pytest-qt (86 test; test_installer.py dâhil)
+├── tests/                  # pytest + pytest-qt (87 test; test_installer.py dâhil)
 └── README.md
 ```
 
