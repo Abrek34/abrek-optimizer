@@ -1,7 +1,7 @@
 # Maintainer: Abrek34 <abrek34@users.noreply.github.com>
 # AUR paketi: abrek-optimizer
-# Kaynak arşivi GitHub sürüm etiketinden alınır. İlk yayın öncesi sha256sums
-# değerini `updpkgsums` ile güncelleyin (aşağıdaki SKIP yalnızca şablon içindir).
+# Kaynak arşivi GitHub sürüm etiketinden alınır; sha256sums v0.5.0 sürüm
+# arşivine aittir. Yeni sürümde `updpkgsums` ile güncelleyin.
 
 pkgname=abrek-optimizer
 pkgver=0.5.0
@@ -34,7 +34,7 @@ optdepends=(
     'power-profiles-daemon: güç profilleri'
 )
 source=("$pkgname-$pkgver.tar.gz::https://github.com/Abrek34/abrek-optimizer/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('9e85d2138a4a8acc0f481c15cae0871f335e35526b2c1654a5336288d3f5b0b0')
 
 build() {
     cd "$srcdir/$pkgname-$pkgver"

@@ -23,6 +23,6 @@ pkgbase = abrek-optimizer
 	optdepends = irqbalance: IRQ dengeleme
 	optdepends = power-profiles-daemon: güç profilleri
 	source = abrek-optimizer-0.5.0.tar.gz::https://github.com/Abrek34/abrek-optimizer/archive/refs/tags/v0.5.0.tar.gz
-	sha256sums = SKIP
+	sha256sums = 9e85d2138a4a8acc0f481c15cae0871f335e35526b2c1654a5336288d3f5b0b0
 
 pkgname = abrek-optimizer
