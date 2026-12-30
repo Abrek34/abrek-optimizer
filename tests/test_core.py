@@ -201,11 +201,14 @@ class TestRecommendations(unittest.TestCase):
         self.assertIn("scx_rusty", scx[0].rationale)
 
     def test_amd_gpu_warning_explains_cause(self):
-        recs = self._recs(gpu_vendor="AMD")
+        recs = self._recs(gpu_vendor="AMD", amd_gpu_level="auto")
         amd = [r for r in recs if "AMD GPU" in r.title]
         self.assertEqual(len(amd), 1)
         self.assertIn("auto", amd[0].rationale)
         self.assertIn("oturumluk", amd[0].rationale.lower())
+        # Seviye okunamıyorsa (kart pasif/askıda) yazma denemesi önerilmez.
+        unreadable = self._recs(gpu_vendor="AMD", amd_gpu_level="")
+        self.assertEqual([r for r in unreadable if "AMD GPU" in r.title], [])
 
 
 class TestCleanerSymlink(unittest.TestCase):

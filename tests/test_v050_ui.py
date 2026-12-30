@@ -488,6 +488,22 @@ def test_launch_abrek_wrapper_ordering_quote_and_validation():
     assert launch.validate_launch(out) == []
 
 
+def test_planrunner_hides_helper_protocol_output(qtbot):
+    from abrekoptimizer.ui import runtime
+
+    dlg = runtime.PlanRunnerDialog(None, "Test", [_step()])
+    qtbot.addWidget(dlg)
+    dlg._finished = True  # test sırasında başlamasını engelle
+    marker = 'İnsan satırı\n__ABREK_RESULT__ {"ok": false, "results": []}\n'
+    dlg._active_kind = "helper"
+    dlg._ingest_output(marker)
+    assert dlg._batch_output == marker
+    assert dlg.log.toPlainText() == ""
+    dlg._active_kind = "user"
+    dlg._ingest_output("kullanıcı çıktısı\n")
+    assert "kullanıcı çıktısı" in dlg.log.toPlainText()
+
+
 def test_cleaner_root_fallback_command_uses_sudo(qtbot, monkeypatch, tmp_path):
     from abrekoptimizer.core import cleaner
     from abrekoptimizer.ui import cleaner_tab as ct

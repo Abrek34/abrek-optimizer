@@ -445,22 +445,24 @@ class PlanRunnerDialog(QDialog):
             self._skip_remaining(_("Önceki hata nedeniyle atlandı."))
             self._finish(False)
 
-    def _read_proc(self) -> None:
-        if self._proc is None:
-            return
-        data = bytes(self._proc.readAllStandardOutput()).decode("utf-8", "replace")
+    def _ingest_output(self, data: str) -> None:
         if not data:
             return
         self._batch_output += data
-        self._append_raw(data)
+        # Helper'ın ham stdout'u son satırda iç protokol işareti (__ABREK_RESULT__ JSON)
+        # taşır; bunu kullanıcı log'una basmak yerine sonuçlar adım adım gösterilir.
+        if self._active_kind != "helper":
+            self._append_raw(data)
+
+    def _read_proc(self) -> None:
+        if self._proc is None:
+            return
+        self._ingest_output(bytes(self._proc.readAllStandardOutput()).decode("utf-8", "replace"))
 
     def _drain_proc(self) -> None:
         if self._proc is None:
             return
-        data = bytes(self._proc.readAllStandardOutput()).decode("utf-8", "replace")
-        if data:
-            self._batch_output += data
-            self._append_raw(data)
+        self._ingest_output(bytes(self._proc.readAllStandardOutput()).decode("utf-8", "replace"))
 
     def _on_proc_error(self, error) -> None:
         if self._proc is None or self._handling_error:

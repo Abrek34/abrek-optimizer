@@ -301,9 +301,8 @@ def _check_gpu(st: go.Status, report: DoctorReport) -> None:
             ))
         else:
             report.checks.append(DoctorCheck(
-                "amd_gpu_level", "AMD GPU performans seviyesi", "warn",
-                "Seviye okunamadı (sürücü meşgul olabilir veya sysfs erişilemez).",
-                "Oyun Modu → AMD GPU → high uygulayın; sürücünün izin verdiğini doğrulayın.",
+                "amd_gpu_level", "AMD GPU performans seviyesi", "info",
+                "Seviye okunamadı (kart pasif/askıda veya sysfs erişilemez); müdahale gerekmez.",
             ))
         if st.amd_x3d_mode:
             report.checks.append(DoctorCheck(

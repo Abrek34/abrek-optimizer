@@ -1,12 +1,18 @@
 # Abrek Optimizer
 
-Release: [v0.5.0](https://github.com/Abrek34/abrek-optimizer/releases/tag/v0.5.0)
+Release: [v0.5.1](https://github.com/Abrek34/abrek-optimizer/releases/tag/v0.5.1)
 
 ![tests](https://github.com/Abrek34/abrek-optimizer/actions/workflows/tests.yml/badge.svg)
 ![python](https://img.shields.io/badge/python-%E2%89%A53.10-blue)
 ![license](https://img.shields.io/badge/license-personal-orange)
 
 Linux için **Abrek Optimizer**: kaldırma + sistem temizleme + performans izleme + **oyun başına profil** aracı. PySide6 (Qt6) ile yazıldı, **KDE Plasma + Wayland**'da test edildi ve **Arch / CachyOS / Debian-Ubuntu / Fedora / openSUSE** üzerinde paket yöneticisini otomatik tespit eder.
+
+## Düzeltmeler (v0.5.1)
+
+- **Hibrit GPU tespiti**: `lspci -mm` sınıf/üretici alanlarına göre doğru ayrıştırılıyor; Intel iGPU + AMD ayrık GPU'lu sistemlerde birincil ekran kartı (VGA) seçilir, ikincil AMD kart yanlışlıkla birincil sanılmaz ve GPU model adı doğru görünür.
+- **Pasif/askıdaki AMD GPU'da gereksiz öneri ve hata giderildi**: `power_dpm_force_performance_level` okunamıyorsa AMD performans seviyesi önerisi üretilmez; Doctor bunu hata değil bilgi olarak raporlar. Böylece yazma denemesi `ETIMEDOUT` verip sonraki adımları gereksiz yere atlatmaz.
+- **Plan günlüğü temizliği**: Yardımcının iç `__ABREK_RESULT__` JSON satırı artık kullanıcı günlüğüne basılmaz; adım sonuçları düzenli biçimde gösterilir.
 
 ## Yenilikler (v0.5.0)
 
@@ -53,7 +59,7 @@ Linux için **Abrek Optimizer**: kaldırma + sistem temizleme + performans izlem
 - **AUR paketleme ve doğrulama**: `packaging/aur/PKGBUILD` + `.SRCINFO` (pyside6, python-psutil,
   root yardımcı, desktop/ikon kurulumu; ilk yayın öncesi `updpkgsums` notu) ve yerel/CI için
   `scripts/check.sh` (kabuk sözdizimi, sürüm/paket tutarlılığı, ruff, offscreen pytest, CLI duman testi).
-- **Test kapsamı**: 174 test — helper protokolü/doğrulama/güvenlik, snapshot ve geri yükleme, gamewrap,
+- **Test kapsamı**: 176 test — helper protokolü/doğrulama/güvenlik, snapshot ve geri yükleme, gamewrap,
   FPS log analizi, Doctor, güncelleme, CLI, runtime helper/terminal akışları, arayüz panelleri, AUR ve
   kurulum betikleri. Ruff lint temiz.
 
@@ -153,7 +159,7 @@ python3 -m venv .venv
 ```
 
 `pyproject.toml` sürümü **dinamiktir**: tek doğruluk kaynağı
-`abrekoptimizer/__init__.py` içindeki `__version__` değişkenidir (`0.5.0`),
+`abrekoptimizer/__init__.py` içindeki `__version__` değişkenidir (`0.5.1`),
 pyproject'e elle sürüm yazılmaz. Konsol scripti: `abrek-optimizer`.
 Paket verisi olarak `abrekoptimizer/assets/*.svg` dosyaları da kurulur.
 
@@ -174,7 +180,7 @@ Kaynak `AbrekOptimizer.desktop` dosyası `Exec=abrek-optimizer` kullanır (place
 
 ```bash
 bash scripts/check.sh                                        # sözdizimi + sürüm + ruff + pytest + CLI
-QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q      # 174 test
+QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q      # 176 test
 .venv/bin/ruff check abrekoptimizer/ tests/ installer.py packaging/ scripts/
 ```
 
@@ -288,7 +294,7 @@ abrek-optimizer/
 │       └── charts.py       # zaman serisi grafiği
 ├── packaging/aur/          # AUR PKGBUILD, .SRCINFO, README
 ├── scripts/check.sh        # sözdizimi + sürüm + ruff + pytest + CLI doğrulaması
-├── tests/                  # pytest + pytest-qt (174 test; v0.5.0 akışları dâhil)
+├── tests/                  # pytest + pytest-qt (176 test; v0.5.0 akışları dâhil)
 └── README.md
 ```
 

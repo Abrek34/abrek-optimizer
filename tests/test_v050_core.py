@@ -914,9 +914,12 @@ def test_doctor_warnings_and_sysctl_file(tmp_path, monkeypatch):
     assert by_id["thp"].status == "warn"
     assert by_id["scx"].status == "warn"
     assert by_id["ananicy"].status == "warn"
-    assert by_id["amd_gpu_level"].status == "warn"
+    assert by_id["amd_gpu_level"].status == "info"  # okunamayan seviye için eylem önerilmez
     assert by_id["pipewire"].status == "info"
     assert by_id["mitigations"].status == "info"
+    st.amd_gpu_level = "auto"
+    readable = {c.id: c for c in doctor.run_doctor(st, include_sysctl_file=False).checks}
+    assert readable["amd_gpu_level"].status == "warn"
 
     conf.write_text("# yorum\nvm.swappiness = 180\n", encoding="utf-8")
     ok = doctor.run_doctor(st, include_sysctl_file=False)
@@ -1131,6 +1134,31 @@ def test_zram_command_uses_correct_distro_package_names(monkeypatch):
         cmd = go.cmd_setup_zram()
         assert cmd.ops == [{"op": "zram_setup"}]
         assert expected in cmd[-1]
+
+
+def test_gpu_detection_prefers_primary_vga_over_secondary_amd(monkeypatch):
+    from abrekoptimizer.core.gameopt import detect as gpu_detect
+
+    hybrid = (
+        '00:02.0 "VGA compatible controller" "Intel Corporation" '
+        '"Kaby Lake-S GT2 [HD Graphics 630]" -r04 -p00 "Hewlett-Packard Company" "Device 82f2"\n'
+        '01:00.0 "Display controller" "Advanced Micro Devices, Inc. [AMD/ATI]" '
+        '"Jet PRO [Radeon R5 M230 / R7 M260DX / Radeon 520/610 Mobile]" '
+        '-rc3 -p00 "Hewlett-Packard Company" "Device 8495"\n'
+    )
+    monkeypatch.setattr(gpu_detect, "_run", lambda cmd: hybrid)
+    assert gpu_detect._detect_gpu_uncached() == ("Intel", "Kaby Lake-S GT2 [HD Graphics 630]")
+
+    # Sıra ters gelse bile VGA sınıfı önceliklidir.
+    monkeypatch.setattr(gpu_detect, "_run", lambda cmd: "\n".join(reversed(hybrid.splitlines())))
+    assert gpu_detect._detect_gpu_uncached()[0] == "Intel"
+
+    # Yalnızca AMD ayrık GPU varsa doğru marka ve model adı döner.
+    amd_only = hybrid.splitlines()[1]
+    monkeypatch.setattr(gpu_detect, "_run", lambda cmd: amd_only)
+    assert gpu_detect._detect_gpu_uncached() == (
+        "AMD", "Jet PRO [Radeon R5 M230 / R7 M260DX / Radeon 520/610 Mobile]"
+    )
 
 
 def test_pkexec_path_ignores_untrusted_path_entries(monkeypatch, tmp_path):

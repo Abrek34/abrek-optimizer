@@ -1,6 +1,6 @@
 pkgbase = abrek-optimizer
 	pkgdesc = Linux için kaldırma, sistem temizleme, performans izleme ve oyun profilleri aracı
-	pkgver = 0.5.0
+	pkgver = 0.5.1
 	pkgrel = 1
 	url = https://github.com/Abrek34/abrek-optimizer
 	arch = any
@@ -22,7 +22,7 @@ pkgbase = abrek-optimizer
 	optdepends = ananicy-cpp: otomatik öncelik yönetimi
 	optdepends = irqbalance: IRQ dengeleme
 	optdepends = power-profiles-daemon: güç profilleri
-	source = abrek-optimizer-0.5.0.tar.gz::https://github.com/Abrek34/abrek-optimizer/archive/refs/tags/v0.5.0.tar.gz
-	sha256sums = 9e85d2138a4a8acc0f481c15cae0871f335e35526b2c1654a5336288d3f5b0b0
+	source = abrek-optimizer-0.5.1.tar.gz::https://github.com/Abrek34/abrek-optimizer/archive/refs/tags/v0.5.1.tar.gz
+	sha256sums = SKIP
 
 pkgname = abrek-optimizer

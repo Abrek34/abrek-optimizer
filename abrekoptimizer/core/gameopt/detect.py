@@ -71,22 +71,46 @@ def _detect_gpu() -> tuple[str, str]:
 
 
 def _detect_gpu_uncached() -> tuple[str, str]:
-    out = _run(["lspci", "-mm"]).lower()
-    vendor = ""
-    name = ""
+    """Birincil ekran GPU'sunu döner (marka, model).
+
+    ``lspci -mm`` satırı: ``slot "Sınıf" "Üretici" "Aygıt" ...``. Hibrit
+    sistemlerde Intel/AMD iGPU ``VGA compatible controller``, ayrık GPU ise
+    ``3D controller`` / ``Display controller`` olarak görünür. Öncelik sırası
+    VGA > 3D > Display'dir; böylece ikincil ve çoğu zaman askıdaki ayrık kart
+    birincil GPU sanılmaz.
+    """
+    out = _run(["lspci", "-mm"])
+    candidates: list[tuple[int, str, str]] = []
     for line in out.splitlines():
-        if " vga " in line or "3d controller" in line or "display controller" in line:
-            if "nvidia" in line:
-                vendor = "NVIDIA"
-            elif "amd" in line or "advanced micro devices" in line or "ati" in line:
-                vendor = "AMD"
-            elif "intel" in line:
-                vendor = "Intel"
-            # tırnak içindeki ürün adını kabaca al
-            m = re.findall(r'"([^"]+)"', line)
-            if len(m) >= 4:
-                name = m[3]
-            break
+        fields = re.findall(r'"([^"]*)"', line)
+        if len(fields) < 3:
+            continue
+        cls, vendor_field, device = fields[0].lower(), fields[1].lower(), fields[2]
+        if "vga" in cls:
+            priority = 0
+        elif "3d controller" in cls:
+            priority = 1
+        elif "display controller" in cls:
+            priority = 2
+        else:
+            continue
+        if "nvidia" in vendor_field:
+            vendor = "NVIDIA"
+        elif "intel" in vendor_field:
+            vendor = "Intel"
+        elif (
+            "amd" in vendor_field
+            or "advanced micro devices" in vendor_field
+            or re.search(r"\bati\b", vendor_field)
+        ):
+            vendor = "AMD"
+        else:
+            vendor = ""
+        candidates.append((priority, vendor, device))
+    if not candidates:
+        return "", ""
+    candidates.sort(key=lambda item: item[0])
+    _, vendor, name = candidates[0]
     return vendor, name
 
 
