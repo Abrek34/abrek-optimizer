@@ -1,27 +1,49 @@
-"""Komut üreticileri (uygulama/geri alma)."""
+"""Komut üreticileri (uygulama/geri alma).
+
+Her komut bir ``Command`` (list alt sınıfı) döndürür: argv listesi terminal
+önizlemesi/geri dönüş için korunur, ``.ops`` alanı ise ayrıcalıklı işlemlerin
+pkexec yardımcısına yapılandırılmış olarak iletilmesini sağlar.
+"""
 from __future__ import annotations
 
+import getpass
 import os
+import re
+import shlex
 import shutil
 
+from ..privops import Command
 from ._helpers import _safe_word, has
+
+_SYSCTL_KEY = r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*"
+_SYSCTL_VAL = r"[A-Za-z0-9_.:+/-]+"
+_X3D_SAFE_PATH = re.compile(
+    r"^/sys/(?:bus/platform|bus/wmi)/drivers/amd_x3d_vcache/[A-Za-z0-9_.:-]+/amd_x3d_mode$"
+)
 
 
 def cmd_set_governor(g: str) -> list[str]:
-    return ["sudo", "cpupower", "frequency-set", "-g", _safe_word(g, allow=r"[A-Za-z0-9_-]+")]
+    g = _safe_word(g, allow=r"[A-Za-z0-9_-]+")
+    return Command(
+        ["sudo", "cpupower", "frequency-set", "-g", g],
+        ops=[{"op": "governor", "value": g}],
+    )
 
 
 def cmd_set_epp(epp: str) -> list[str]:
     # tüm cpu'lara yaz — değeri whitelist ile doğrula
     epp = _safe_word(epp, allow=r"[A-Za-z0-9_-]+")
-    return ["bash", "-lc",
-            f"for f in /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference; do "
-            f"echo {epp} | sudo tee \"$f\" >/dev/null; done && echo 'EPP -> {epp}'"]
+    return Command(
+        ["bash", "-lc",
+         f"for f in /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference; do "
+         f"echo {epp} | sudo tee \"$f\" >/dev/null; done && echo 'EPP -> {epp}'"],
+        ops=[{"op": "epp", "value": epp}],
+    )
 
 
 def cmd_power_profile(profile: str) -> list[str]:
     profile = _safe_word(profile, allow=r"[A-Za-z0-9_-]+")
-    return ["powerprofilesctl", "set", profile]
+    return Command(["powerprofilesctl", "set", profile])
 
 
 def cmd_sysctl(kv: dict[str, str], persist: bool = False) -> list[str]:
@@ -32,11 +54,12 @@ def cmd_sysctl(kv: dict[str, str], persist: bool = False) -> list[str]:
       cmd_revert_sysctl() bu yedeği geri yükleyerek anında eski değere döner.
     """
     for k, v in kv.items():
-        _safe_word(k, allow=r"[A-Za-z0-9_.-]+")
-        _safe_word(v, allow=r"[A-Za-z0-9_.:+/-]+")
+        _safe_word(k, allow=_SYSCTL_KEY)
+        _safe_word(v, allow=_SYSCTL_VAL)
+    ops = [{"op": "sysctl", "values": {str(k): str(v) for k, v in kv.items()}, "persist": bool(persist)}]
     if not persist:
         runtime = " && ".join(f"sudo sysctl -w {k}={v}" for k, v in kv.items())
-        return ["bash", "-lc", runtime]
+        return Command(["bash", "-lc", runtime], ops=ops)
     # Her key için: (1) yedekte yoksa mevcut runtime değerini sakla,
     # (2) conf'dan eski satırı çıkar, (3) yeni değeri yaz ve runtime uygula.
     body = []
@@ -59,7 +82,7 @@ def cmd_sysctl(kv: dict[str, str], persist: bool = False) -> list[str]:
         + "\n".join(body) + "\n"
         "echo 'Ayarlar $f dosyasına kaydedildi (eski değerler $bk içinde yedeklendi).'"
     )
-    return ["bash", "-lc", script]
+    return Command(["bash", "-lc", script], ops=ops)
 
 
 def cmd_set_swappiness(value: int, persist: bool = False) -> list[str]:
@@ -77,8 +100,11 @@ def cmd_enable_bbr(persist: bool = True) -> list[str]:
 def cmd_set_thp(mode: str) -> list[str]:
     # mode: always / madvise / never
     mode = _safe_word(mode, allow=r"[A-Za-z0-9_-]+")
-    return ["bash", "-lc",
-            f"echo {mode} | sudo tee /sys/kernel/mm/transparent_hugepage/enabled >/dev/null"]
+    return Command(
+        ["bash", "-lc",
+         f"echo {mode} | sudo tee /sys/kernel/mm/transparent_hugepage/enabled >/dev/null"],
+        ops=[{"op": "thp", "mode": mode}],
+    )
 
 
 def _qdbus_bin() -> str:
@@ -131,17 +157,25 @@ def cmd_kwin_latency_policy(policy: str = "ExtremelyLow") -> list[str]:
 def cmd_amd_x3d_mode(mode: str, sysfs_path: str = "") -> list[str]:
     """AMD 3D V-Cache modunu ayarla. mode: cache | frequency"""
     mode = _safe_word(mode, allow=r"[A-Za-z0-9_-]+")
+    op_path = sysfs_path if sysfs_path and _X3D_SAFE_PATH.fullmatch(sysfs_path) else None
+    ops = [{"op": "x3d", "mode": mode, "path": op_path}]
     if sysfs_path:
-        import shlex
-        return ["bash", "-lc", f"echo {mode} | sudo tee {shlex.quote(sysfs_path)} >/dev/null && echo 'AMD x3d -> {mode}'"]
+        return Command(
+            ["bash", "-lc",
+             f"echo {mode} | sudo tee {shlex.quote(sysfs_path)} >/dev/null && echo 'AMD x3d -> {mode}'"],
+            ops=ops,
+        )
     # path bilinmiyorsa olası lokasyonları dene
-    return ["bash", "-lc",
-            f"found=0; for f in /sys/bus/platform/drivers/amd_x3d_vcache/*/amd_x3d_mode "
-            f"/sys/bus/wmi/drivers/amd_x3d_vcache/*/amd_x3d_mode; do "
-            f"  [ -e \"$f\" ] || continue; "
-            f"  echo {mode} | sudo tee \"$f\" >/dev/null; found=1; "
-            f"done; "
-            f"[ $found = 1 ] && echo 'AMD x3d -> {mode}' || echo 'AMD 3D V-Cache sysfs bulunamadı.'"]
+    return Command(
+        ["bash", "-lc",
+         f"found=0; for f in /sys/bus/platform/drivers/amd_x3d_vcache/*/amd_x3d_mode "
+         f"/sys/bus/wmi/drivers/amd_x3d_vcache/*/amd_x3d_mode; do "
+         f"  [ -e \"$f\" ] || continue; "
+         f"  echo {mode} | sudo tee \"$f\" >/dev/null; found=1; "
+         f"done; "
+         f"[ $found = 1 ] && echo 'AMD x3d -> {mode}' || echo 'AMD 3D V-Cache sysfs bulunamadı.'"],
+        ops=ops,
+    )
 
 
 def cmd_nvidia_max_perf() -> list[str]:
@@ -154,9 +188,12 @@ def cmd_nvidia_max_perf() -> list[str]:
 def cmd_amd_gpu_perf_level(level: str) -> list[str]:
     # level: auto / low / high / manual
     level = _safe_word(level, allow=r"[A-Za-z0-9_-]+")
-    return ["bash", "-lc",
-            f"for f in /sys/class/drm/card*/device/power_dpm_force_performance_level; do "
-            f"echo {level} | sudo tee \"$f\" >/dev/null 2>&1 || true; done && echo 'AMD GPU -> {level}'"]
+    return Command(
+        ["bash", "-lc",
+         f"for f in /sys/class/drm/card*/device/power_dpm_force_performance_level; do "
+         f"echo {level} | sudo tee \"$f\" >/dev/null 2>&1 || true; done && echo 'AMD GPU -> {level}'"],
+        ops=[{"op": "amd_gpu_level", "level": level}],
+    )
 
 
 def cmd_scx_set_scheduler(name: str, mode: str = "gaming") -> list[str]:
@@ -166,7 +203,7 @@ def cmd_scx_set_scheduler(name: str, mode: str = "gaming") -> list[str]:
     ve scx_loader TOML parse hatası verir.
     """
     name = _safe_word(name, allow=r"[A-Za-z0-9_-]+")
-    _safe_word(mode, allow=r"[A-Za-z0-9_-]+")
+    mode = _safe_word(mode, allow=r"[A-Za-z0-9_-]+")
     script = f'''sudo tee /etc/scx_loader.toml >/dev/null <<'EOF'
 default_sched = "{name}"
 default_mode = "Gaming"
@@ -185,40 +222,56 @@ echo "Aktif scheduler:"
 cat /sys/kernel/sched_ext/root/ops 2>/dev/null || echo "(scheduler henüz yüklenmedi)"
 systemctl status scx_loader.service --no-pager | head -5
 '''
-    return ["bash", "-lc", script]
+    return Command(
+        ["bash", "-lc", script],
+        ops=[{"op": "scx_set", "name": name, "mode": mode}],
+    )
 
 
 def cmd_scx_stop() -> list[str]:
-    return ["bash", "-lc",
-            "sudo systemctl disable --now scx_loader.service 2>/dev/null; "
-            "for s in scx_bpfland scx_lavd scx_rusty scx_rustland scx_flash; do "
-            "  sudo pkill -x $s 2>/dev/null; done; echo 'scx kapatıldı.'"]
+    return Command(
+        ["bash", "-lc",
+         "sudo systemctl disable --now scx_loader.service 2>/dev/null; "
+         "for s in scx_bpfland scx_lavd scx_rusty scx_rustland scx_flash; do "
+         "  sudo pkill -x $s 2>/dev/null; done; echo 'scx kapatıldı.'"],
+        ops=[{"op": "scx_stop"}],
+    )
 
 
 def cmd_enable_service(unit: str, now: bool = True) -> list[str]:
     unit = _safe_word(unit, allow=r"[A-Za-z0-9_.:@-]+")
-    return ["sudo", "systemctl", "enable", "--now" if now else "enable", unit]
+    return Command(
+        ["sudo", "systemctl", "enable", "--now" if now else "enable", unit],
+        ops=[{"op": "service", "unit": unit, "action": "enable", "now": bool(now)}],
+    )
 
 
 def cmd_disable_service(unit: str) -> list[str]:
     unit = _safe_word(unit, allow=r"[A-Za-z0-9_.:@-]+")
-    return ["sudo", "systemctl", "disable", "--now", unit]
+    return Command(
+        ["sudo", "systemctl", "disable", "--now", unit],
+        ops=[{"op": "service", "unit": unit, "action": "disable", "now": True}],
+    )
 
 
 def cmd_pipewire_rt() -> list[str]:
     """PipeWire kullanıcı servisini RT priority ile yeniden başlat.
     rtkit-daemon zaten kuruluysa otomatik RT verir; bu komut limits.d ekler ve
     gruba ekler."""
-    user = os.environ.get("USER", "")
-    return ["bash", "-lc",
-            f"sudo tee /etc/security/limits.d/95-pipewire-rt.conf >/dev/null <<'EOF'\n"
-            f"@audio   - rtprio     95\n"
-            f"@audio   - memlock    unlimited\n"
-            f"@audio   - nice       -19\n"
-            f"EOF\n"
-            f"sudo gpasswd -a {user} audio 2>/dev/null || true\n"
-            f"systemctl --user restart pipewire pipewire-pulse wireplumber 2>/dev/null || true\n"
-            f"echo 'PipeWire RT yapılandırıldı. Yeniden oturum açmanız önerilir.'"]
+    user = os.environ.get("USER", "") or getpass.getuser()
+    user = _safe_word(user, allow=r"[A-Za-z_][A-Za-z0-9_.-]*")
+    return Command(
+        ["bash", "-lc",
+         f"sudo tee /etc/security/limits.d/95-pipewire-rt.conf >/dev/null <<'EOF'\n"
+         f"@audio   - rtprio     95\n"
+         f"@audio   - memlock    unlimited\n"
+         f"@audio   - nice       -19\n"
+         f"EOF\n"
+         f"sudo gpasswd -a {user} audio 2>/dev/null || true\n"
+         f"systemctl --user restart pipewire pipewire-pulse wireplumber 2>/dev/null || true\n"
+         f"echo 'PipeWire RT yapılandırıldı. Yeniden oturum açmanız önerilir.'"],
+        ops=[{"op": "pipewire_rt", "user": user}],
+    )
 
 
 def cmd_setup_zram() -> list[str]:
@@ -229,24 +282,27 @@ def cmd_setup_zram() -> list[str]:
     if has("pacman"):
         install = "sudo pacman -S --needed --noconfirm zram-generator"
     elif has("apt-get"):
-        install = "sudo apt-get install -y zram-generator"
+        install = "sudo apt-get install -y systemd-zram-generator"
     elif has("dnf"):
         install = "sudo dnf install -y zram-generator"
     elif has("zypper"):
-        install = "sudo zypper --non-interactive install zram-generator"
+        install = "sudo zypper --non-interactive install systemd-zram-generator"
     else:
         return ["bash", "-lc", "echo 'zram-generator için desteklenen paket yöneticisi bulunamadı.'"]
-    return ["bash", "-lc",
-            f"{install} && \\\n"
-            "sudo mkdir -p /etc/systemd && \\\n"
-            "sudo tee /etc/systemd/zram-generator.conf >/dev/null <<'EOF'\n"
-            "[zram0]\n"
-            "zram-size = ram / 2\n"
-            "compression-algorithm = lz4\n"
-            "EOF\n"
-            "sudo systemctl daemon-reload && \\\n"
-            "sudo systemctl start systemd-zram-setup@zram0.service && \\\n"
-            "echo 'zram kuruldu:' && zramctl"]
+    return Command(
+        ["bash", "-lc",
+         f"{install} && \\\n"
+         "sudo mkdir -p /etc/systemd && \\\n"
+         "sudo tee /etc/systemd/zram-generator.conf >/dev/null <<'EOF'\n"
+         "[zram0]\n"
+         "zram-size = ram / 2\n"
+         "compression-algorithm = lz4\n"
+         "EOF\n"
+         "sudo systemctl daemon-reload && \\\n"
+         "sudo systemctl start systemd-zram-setup@zram0.service && \\\n"
+         "echo 'zram kuruldu:' && zramctl"],
+        ops=[{"op": "zram_setup"}],
+    )
 
 
 def cmd_revert_sysctl() -> list[str]:
@@ -254,21 +310,24 @@ def cmd_revert_sysctl() -> list[str]:
 
     Önce yedekteki orijinal runtime değerleri geri yükler, sonra conf+yedek dosyalarını siler.
     """
-    return ["bash", "-lc",
-            "f=/etc/sysctl.d/99-abrekoptimizer.conf; bk=/etc/sysctl.d/99-abrekoptimizer.bak\n"
-            "if [ -s \"$bk\" ]; then\n"
-            "  while IFS='=' read -r key val; do\n"
-            "    key=$(echo \"$key\" | xargs); val=$(echo \"$val\" | xargs)\n"
-            "    [ -n \"$key\" ] && sudo sysctl -w \"${key}=${val}\" >/dev/null 2>&1 || true\n"
-            "  done < \"$bk\"\n"
-            "  sudo rm -f \"$bk\"; removed=1\n"
-            "fi\n"
-            "if [ -f \"$f\" ]; then sudo rm -f \"$f\"; removed=1; fi\n"
-            "if [ -n \"${removed:-}\" ]; then\n"
-            "  echo 'Abrek Optimizer sysctl ayarları geri alındı; orijinal runtime değerleri yeniden uygulandı.'\n"
-            "else\n"
-            "  echo 'Geri alınacak ayar yok.'\n"
-            "fi"]
+    return Command(
+        ["bash", "-lc",
+         "f=/etc/sysctl.d/99-abrekoptimizer.conf; bk=/etc/sysctl.d/99-abrekoptimizer.bak\n"
+         "if [ -s \"$bk\" ]; then\n"
+         "  while IFS='=' read -r key val; do\n"
+         "    key=$(echo \"$key\" | xargs); val=$(echo \"$val\" | xargs)\n"
+         "    [ -n \"$key\" ] && sudo sysctl -w \"${key}=${val}\" >/dev/null 2>&1 || true\n"
+         "  done < \"$bk\"\n"
+         "  sudo rm -f \"$bk\"; removed=1\n"
+         "fi\n"
+         "if [ -f \"$f\" ]; then sudo rm -f \"$f\"; removed=1; fi\n"
+         "if [ -n \"${removed:-}\" ]; then\n"
+         "  echo 'Abrek Optimizer sysctl ayarları geri alındı; orijinal runtime değerleri yeniden uygulandı.'\n"
+         "else\n"
+         "  echo 'Geri alınacak ayar yok.'\n"
+         "fi"],
+        ops=[{"op": "sysctl_revert"}],
+    )
 
 
 def cmd_show_sysctl_diff() -> list[str]:
@@ -285,12 +344,14 @@ def cmd_show_sysctl_diff() -> list[str]:
 # -------- Paket kurulum komutları (CachyOS / Arch öncelikli) --------
 
 def install_packages_command(pkgs: list[str]) -> list[str]:
+    names = [_safe_word(p, allow=r"[A-Za-z0-9][A-Za-z0-9@+._:-]*") for p in pkgs]
+    ops = [{"op": "pkg_install", "packages": names}]
     if has("pacman"):
-        return ["sudo", "pacman", "-S", "--needed", "--noconfirm", *pkgs]
+        return Command(["sudo", "pacman", "-S", "--needed", "--noconfirm", *names], ops=ops)
     if has("apt"):
-        return ["sudo", "apt-get", "install", "-y", *pkgs]
+        return Command(["sudo", "apt-get", "install", "-y", *names], ops=ops)
     if has("dnf"):
-        return ["sudo", "dnf", "install", "-y", *pkgs]
+        return Command(["sudo", "dnf", "install", "-y", *names], ops=ops)
     if has("zypper"):
-        return ["sudo", "zypper", "--non-interactive", "install", *pkgs]
+        return Command(["sudo", "zypper", "--non-interactive", "install", *names], ops=ops)
     return ["echo", "Paket yöneticisi bulunamadı"]

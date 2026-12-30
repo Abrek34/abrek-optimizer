@@ -37,13 +37,13 @@ from .commands import (
     cmd_sysctl,
     install_packages_command,
 )
-from .detect import read_status
+from .detect import clear_status_cache, read_status
 from .models import Recommendation, Status
 from .recommendations import recommended_for_competitive_fps
 
 __all__ = [
     "Status", "Recommendation",
-    "read_status", "recommended_for_competitive_fps",
+    "read_status", "clear_status_cache", "recommended_for_competitive_fps",
     "has", "pkg_installed", "ppd_available_profiles", "scx_basename",
     "_run", "_read", "_safe_word", "_C_ENV",
     "cmd_set_governor", "cmd_set_epp", "cmd_power_profile", "cmd_sysctl",

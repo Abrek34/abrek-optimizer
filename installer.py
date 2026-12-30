@@ -46,7 +46,9 @@ except Exception:  # pragma: no cover - yalnız proje dışında çalıştırıl
     __app_name__, __version__, theme = "Abrek Optimizer", "", None
 
 INSTALL_SCRIPT = Path(__file__).resolve().parent / "install.sh"
-SUDOERS_FILE = Path("/etc/sudoers.d/90-abrek-optimizer")
+HELPER_SOURCE = Path(__file__).resolve().parent / "abrekoptimizer" / "privhelper.py"
+HELPER_PATH = Path("/usr/local/lib/abrek-optimizer/privhelper.py")
+LEGACY_SUDOERS_FILE = Path("/etc/sudoers.d/90-abrek-optimizer")
 
 
 # ---------------------------------------------------------------------------
@@ -90,6 +92,7 @@ class EnvInfo:
     distro: str = ""
     python_ok: bool = True
     venv_ok: bool = True
+    helper_ok: bool = False
     missing: dict[str, list[str]] = field(default_factory=lambda: {"core": [], "qt": [], "gaming": []})
     loaded: bool = False
     error: str = ""
@@ -112,6 +115,8 @@ def parse_check_output(text: str) -> EnvInfo:
             env.python_ok = parts[1] == "1"
         elif key == "venv" and len(parts) > 1:
             env.venv_ok = parts[1] == "1"
+        elif key == "helper" and len(parts) > 1:
+            env.helper_ok = parts[1] == "1"
         elif key == "missing" and len(parts) >= 3 and parts[1] in env.missing:
             env.missing[parts[1]].append(parts[2])
     return env
@@ -135,23 +140,50 @@ def missing_for_selection(env: EnvInfo, gaming: bool) -> list[str]:
     return result
 
 
-def system_phase_needed(env: EnvInfo, gaming: bool, sudoers: bool) -> bool:
-    """Sistem (sudo) aşamasına gerek var mı?"""
-    if sudoers:
-        return True
+def helper_trusted(path: Path | None = None) -> bool:
+    """Yardımcı root sahipli, çalıştırılabilir, sembol değil ve grup/dünya yazmasız mı?
+
+    Üst klasörlerin de root sahipli ve grup/dünya yazılamaz olması gerekir
+    (bağlantı/ikame saldırılarını engeller).
+    """
+    import stat
+
+    p = path or HELPER_PATH
+    try:
+        st = os.lstat(p)
+    except OSError:
+        return False
+    if not stat.S_ISREG(st.st_mode) or not (st.st_mode & 0o111):
+        return False
+    if st.st_uid != 0 or (st.st_mode & 0o022):
+        return False
+    for d in (p.parent, *p.parent.parents):
+        try:
+            dst = os.lstat(d)
+        except OSError:
+            return False
+        if not stat.S_ISDIR(dst.st_mode) or dst.st_uid != 0 or (dst.st_mode & 0o022):
+            return False
+    return True
+
+
+def system_phase_needed(env: EnvInfo, gaming: bool, helper: bool = True) -> bool:
+    """Sistem (sudo) aşamasına gerek var mı? (paketler, venv veya yardımcı)"""
     if not env.loaded or env.error:
+        return True
+    if helper and not env.helper_ok:
         return True
     if not env.pm:
         return False
     return bool(missing_for_selection(env, gaming)) or not env.python_ok or not env.venv_ok
 
 
-def build_system_args(gaming: bool, sudoers: bool) -> list[str]:
+def build_system_args(gaming: bool, helper: bool = True) -> list[str]:
     args = ["--system-only", "--yes"]
     if gaming:
         args.append("--gaming-tools")
-    if sudoers:
-        args.append("--sudoers")
+    if not helper:
+        args.append("--skip-helper")
     return args
 
 
@@ -455,21 +487,26 @@ class InstallerWindow(QWidget):
         self.gaming_info = self._info_label("Denetleniyor…")
         opt.addWidget(self.gaming_info)
 
-        self.sudoers_chk = QCheckBox("Şifresiz sudo kuralı ekle (NOPASSWD — önerilmez)")
-        self.sudoers_chk.setToolTip(
-            "/etc/sudoers.d/90-abrek-optimizer dosyasına, uygulamanın kullandığı komutlar için "
-            "şifresiz sudo kuralı yazar. Güvenlik açısından önerilmez."
+        self.helper_chk = QCheckBox(
+            "Ayrıcalıklı yardımcıyı kur (pkexec ile güvenli root işlemleri)"
         )
-        self.sudoers_chk.toggled.connect(self._on_options_changed)
-        opt.addWidget(self.sudoers_chk)
-        self.sudoers_info = self._info_label(
-            "Seçilirse uygulama içi sistem komutları şifre sormaz; kural /etc/sudoers.d/90-abrek-optimizer dosyasına yazılır."
+        self.helper_chk.setChecked(True)
+        self.helper_chk.setToolTip(
+            "privhelper.py dosyasını /usr/local/lib/abrek-optimizer/privhelper.py konumuna root sahipli "
+            "0755 olarak kurar. Uygulama ayrıcalıklı işlemleri pkexec + bu yardımcı ile yürütür; "
+            "NOPASSWD sudoers kuralı yazılmaz."
         )
-        opt.addWidget(self.sudoers_info)
+        self.helper_chk.toggled.connect(self._on_options_changed)
+        opt.addWidget(self.helper_chk)
+        self.helper_info = self._info_label(
+            "Kurulacak: /usr/local/lib/abrek-optimizer/privhelper.py (root sahipli 0755). "
+            "NOPASSWD sudoers kuralı yazılmaz; yoksa ayrıcalıklı işlemler terminale düşer."
+        )
+        opt.addWidget(self.helper_info)
 
         note = self._info_label(
             "Uygulama kodu proje içindeki .venv'e kurulur; ~/.local/bin/abrek-optimizer komutu, "
-            "masaüstü menü girdisi ve ikon eklenir."
+            "masaüstü menü girdisi ve ikon eklenir. Var olan eski NOPASSWD sudoers kuralı kurulumda kaldırılır."
         )
         opt.addWidget(note)
         root.addWidget(opt_card)
@@ -596,6 +633,10 @@ class InstallerWindow(QWidget):
                     self.sys_info.setText(
                         "Eksik: " + ", ".join(core_qt) + "  — kurulumda sudo şifresi istenir."
                     )
+                elif not env.helper_ok:
+                    self.sys_info.setText(
+                        "Sistem paketleri kurulu; ayrıcalıklı yardımcı kurulacak (sudo gerekir)."
+                    )
                 else:
                     self.sys_info.setText("Tüm sistem bağımlılıkları zaten kurulu — bu adım için sudo gerekmez.")
                 gaming_missing = env.missing.get("gaming", [])
@@ -608,7 +649,20 @@ class InstallerWindow(QWidget):
             else:
                 self.sys_info.setText("Desteklenen paket yöneticisi bulunamadı — sistem paketleri elle kurulmalı.")
                 self.gaming_info.setText("Paket yöneticisi olmadığı için oyun araçları otomatik kurulamaz.")
-                self.sudoers_info.setText("Sudoers kuralı için paket yöneticisi gerekmez; yine de sudo gerekir.")
+        if env.error:
+            self.helper_info.setText("Ortam bilgisi alınamadığı için yardımcı durumu denetlenemedi.")
+        elif env.helper_ok:
+            self.helper_info.setText(
+                f"Yardımcı kurulu ve güvenilir: {HELPER_PATH} (root, 0755)."
+            )
+        else:
+            self.helper_info.setText(
+                f"Kurulacak: {HELPER_PATH} (root sahipli 0755). NOPASSWD sudoers yazılmaz."
+            )
+        if LEGACY_SUDOERS_FILE.exists():
+            self.helper_info.setText(
+                self.helper_info.text() + " Eski NOPASSWD sudoers kuralı bulundu; kurulumda kaldırılır."
+            )
         if not pm_ok:
             self.sys_chk.setChecked(False)
         self.sys_chk.setEnabled(pm_ok and not self._busy)
@@ -618,7 +672,7 @@ class InstallerWindow(QWidget):
 
     def _on_options_changed(self, _checked: bool = False) -> None:
         sys_on = self.sys_chk.isChecked() and self.sys_chk.isEnabled() and not self._busy
-        for w in (self.gaming_chk, self.gaming_info, self.sudoers_chk, self.sudoers_info):
+        for w in (self.gaming_chk, self.gaming_info, self.helper_chk, self.helper_info):
             w.setEnabled(sys_on)
 
     def _update_action_buttons(self) -> None:
@@ -762,7 +816,7 @@ class InstallerWindow(QWidget):
             self.step_verify.set_title("Doğrulama")
             self.install_btn.setText("Kuruluyor…")
         else:
-            self.step_system.set_title("Sudoers kuralı (NOPASSWD)")
+            self.step_system.set_title("Ayrıcalıklı yardımcıyı kaldır (sudo)")
             self.step_app.set_title("Kullanıcı dosyaları (.venv, komut, menü, ikon)")
             self.step_verify.set_title("Doğrulama")
             self.install_btn.setText("Kaldırılıyor…")
@@ -836,12 +890,12 @@ class InstallerWindow(QWidget):
         pm_ok = bool(self.env.pm) and not self.env.error
         sys_enabled = self.sys_chk.isChecked() and pm_ok
         gaming = self.gaming_chk.isChecked() and sys_enabled
-        sudoers = self.sudoers_chk.isChecked() and sys_enabled
+        helper = self.helper_chk.isChecked() and sys_enabled
         skipped_for_sudo = False
 
         need_sudo = (
             sys_enabled
-            and system_phase_needed(self.env, gaming, sudoers)
+            and system_phase_needed(self.env, gaming, helper)
             and os.geteuid() != 0
             and not sudo_nopasswd_ok()
         )
@@ -858,7 +912,7 @@ class InstallerWindow(QWidget):
                     return
                 sys_enabled = False
                 gaming = False
-                sudoers = False
+                helper = False
                 skipped_for_sudo = True
             elif not self._ask_sudo_password(
                 "Sistem paketleri (sudo ile) kurulacak.\n"
@@ -866,7 +920,7 @@ class InstallerWindow(QWidget):
             ):
                 return
 
-        need_system = sys_enabled and system_phase_needed(self.env, gaming, sudoers)
+        need_system = sys_enabled and system_phase_needed(self.env, gaming, helper)
         if not need_system:
             if skipped_for_sudo:
                 reason = "Atlandı (sudo yok)"
@@ -883,15 +937,15 @@ class InstallerWindow(QWidget):
         self._set_status("Kurulum başlıyor…")
         actions: list[Callable[[], None]] = []
         if need_system:
-            actions.append(partial(self._begin_system_install, gaming, sudoers))
+            actions.append(partial(self._begin_system_install, gaming, helper))
         else:
             actions.append(partial(self._skip_step, self.step_system, reason))
         actions.append(self._begin_user_install)
         actions.append(self._begin_verify_install)
         self._run_actions(actions)
 
-    def _begin_system_install(self, gaming: bool, sudoers: bool) -> None:
-        args = build_system_args(gaming, sudoers)
+    def _begin_system_install(self, gaming: bool, helper: bool) -> None:
+        args = build_system_args(gaming, helper)
         script = str(INSTALL_SCRIPT)
         self._set_status("Sistem paketleri kuruluyor (sudo)…")
         if os.geteuid() == 0:
@@ -911,7 +965,7 @@ class InstallerWindow(QWidget):
         self._start_phase(
             self.step_app,
             "bash",
-            [str(INSTALL_SCRIPT), "--yes", "--skip-system", "--no-sudoers"],
+            [str(INSTALL_SCRIPT), "--yes", "--skip-system"],
         )
 
     def _begin_verify_install(self) -> None:
@@ -949,25 +1003,25 @@ class InstallerWindow(QWidget):
         if ans != QMessageBox.StandardButton.Yes:
             return
 
-        has_sudoers = SUDOERS_FILE.exists()
-        need_sudoers = has_sudoers
+        has_root_parts = HELPER_PATH.exists() or LEGACY_SUDOERS_FILE.exists()
+        need_root_cleanup = has_root_parts
         skipped_for_sudo = False
-        if need_sudoers and os.geteuid() != 0 and not sudo_nopasswd_ok():
+        if need_root_cleanup and os.geteuid() != 0 and not sudo_nopasswd_ok():
             if not sudo_available():
                 ans = QMessageBox.question(
                     self,
                     "sudo bulunamadı",
-                    "sudoers kuralı (/etc/sudoers.d/90-abrek-optimizer) sudo olmadan silinemez.\n"
+                    "Ayrıcalıklı yardımcı (/usr/local/lib/abrek-optimizer/privhelper.py) sudo olmadan silinemez.\n"
                     "Kullanıcı dosyaları yine de kaldırılsın mı?",
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                     QMessageBox.StandardButton.Yes,
                 )
                 if ans != QMessageBox.StandardButton.Yes:
                     return
-                need_sudoers = False
+                need_root_cleanup = False
                 skipped_for_sudo = True
             elif not self._ask_sudo_password(
-                "Sudoers kuralı (/etc/sudoers.d/90-abrek-optimizer) kaldırılacak.\n"
+                "Ayrıcalıklı yardımcı (/usr/local/lib/abrek-optimizer/privhelper.py) kaldırılacak.\n"
                 "Şifreniz yalnızca bu işlem sırasında bellekte tutulur, kaydedilmez."
             ):
                 return
@@ -975,8 +1029,8 @@ class InstallerWindow(QWidget):
         self._begin_busy("uninstall")
         self._set_status("Kaldırma başlıyor…")
         actions: list[Callable[[], None]] = []
-        if need_sudoers:
-            actions.append(self._begin_remove_sudoers)
+        if need_root_cleanup:
+            actions.append(self._begin_remove_helper)
         else:
             actions.append(
                 partial(self._skip_step, self.step_system, "Atlandı (sudo yok)" if skipped_for_sudo else "Gerek yok")
@@ -985,20 +1039,21 @@ class InstallerWindow(QWidget):
         actions.append(self._begin_verify_uninstall)
         self._run_actions(actions)
 
-    def _begin_remove_sudoers(self) -> None:
-        self._set_status("Sudoers kuralı kaldırılıyor…")
-        target = str(SUDOERS_FILE)
+    def _begin_remove_helper(self) -> None:
+        self._set_status("Ayrıcalıklı yardımcı kaldırılıyor…")
+        script = str(INSTALL_SCRIPT)
+        args = ["--remove-helper", "--yes"]
         if os.geteuid() == 0:
-            self._start_phase(self.step_system, "rm", ["-f", target])
+            self._start_phase(self.step_system, "bash", [script, *args])
         elif self._sudo_password:
             self._start_phase(
                 self.step_system,
                 "sudo",
-                ["-S", "-p", "", "rm", "-f", target],
+                ["-S", "-p", "", "bash", script, *args],
                 self._sudo_password + "\n",
             )
         else:
-            self._start_phase(self.step_system, "sudo", ["-n", "rm", "-f", target])
+            self._start_phase(self.step_system, "sudo", ["-n", "bash", script, *args])
 
     def _begin_user_uninstall(self) -> None:
         self._set_status("Kullanıcı dosyaları kaldırılıyor…")

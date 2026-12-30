@@ -14,17 +14,19 @@ def pkgmgr():
     return PackageManager.detect()
 
 
-def test_main_window_has_ten_tabs(qtbot, pkgmgr):
+def test_main_window_has_eleven_tabs(qtbot, pkgmgr):
     from abrekoptimizer.ui.main_window import MainWindow
     w = MainWindow(pkgmgr)
     qtbot.addWidget(w)
     tabs = w.findChild(QTabWidget)
     assert tabs is not None
-    assert tabs.count() == 10
+    assert tabs.count() == 11
     labels = [tabs.tabText(i) for i in range(tabs.count())]
     assert "Oyun Profilleri" in labels
+    assert labels[-1] == "Doctor"
     # worker'ların bitmesini bekle (kapatırken abort olmaması için)
-    qtbot.wait(2000)
+    w.close()
+    qtbot.wait(500)
 
 
 def test_main_window_remembers_tab_and_has_view_menu(qtbot, pkgmgr, tmp_path, monkeypatch):
@@ -36,19 +38,73 @@ def test_main_window_remembers_tab_and_has_view_menu(qtbot, pkgmgr, tmp_path, mo
     w = MainWindow(pkgmgr)
     qtbot.addWidget(w)
     assert w.tabs.currentIndex() == 4
-    # Görünüm menüsü: 10 sekme + Ctrl+1..Ctrl+0 kısayolları
+    # Görünüm menüsü: 11 sekme, ilk 10'dan sonra ayırıcı, Doctor ve Ctrl+K hızlı arama
     view_menu = next(a.menu() for a in w.menuBar().actions() if a.text() == "Görünüm")
     acts = view_menu.actions()
-    assert len(acts) == 10
-    assert [a.shortcut().toString() for a in acts] == [f"Ctrl+{(i + 1) % 10}" for i in range(10)]
+    non_sep = [a for a in acts if not a.isSeparator()]
+    assert len(acts) == 13
+    assert len(non_sep) == 12
+    assert [a.shortcut().toString() for a in non_sep[:10]] == [f"Ctrl+{(i + 1) % 10}" for i in range(10)]
+    assert acts[10].isSeparator()
+    assert non_sep[10].shortcut().toString() == "Ctrl+Shift+D"
+    assert non_sep[10].text() == "Doctor"
+    assert non_sep[11].shortcut().toString() == "Ctrl+K"
     # Sekme ipucu kısayolu gösterir
     assert "Ctrl+5" in w.tabs.tabToolTip(4)
+    assert "Ctrl+Shift+D" in w.tabs.tabToolTip(10)
     # Sekme değiştirip kapatınca durum kaydedilir
     w.tabs.setCurrentIndex(7)
     w.close()
     state = load_ui_state()
     assert state["tab"] == 7
     assert isinstance(state.get("geometry"), str) and state["geometry"]
+
+
+def test_quick_search_entries_and_filtering(qtbot, pkgmgr, tmp_path, monkeypatch):
+    from abrekoptimizer import i18n
+    from abrekoptimizer.ui.main_window import MainWindow
+
+    monkeypatch.setattr(i18n, "CONFIG_DIR", tmp_path)
+    w = MainWindow(pkgmgr)
+    qtbot.addWidget(w)
+    dlg = w.create_quick_search_dialog()
+    qtbot.addWidget(dlg)
+    assert len(dlg._entries) >= 25
+    dlg.search_edit.setText("doctor")
+    assert dlg.list.count() >= 1
+    titles = [dlg.list.item(i).text() for i in range(dlg.list.count())]
+    assert any("Doctor" in t for t in titles)
+    dlg.search_edit.setText("cs2")
+    assert dlg.list.count() >= 1
+    assert "Counter-Strike 2" in dlg.list.item(0).text()
+    dlg.search_edit.setText("olmayan-sey-xyz")
+    assert not dlg._filtered
+    assert dlg.list.count() == 1 and "Sonuç bulunamadı" in dlg.list.item(0).text()
+    # Seçimi etkinleştirince Doctor sekmesine gidilir.
+    dlg.search_edit.setText("doctor")
+    dlg.activate_current()
+    assert w.tabs.currentIndex() == 10
+    w.close()
+
+
+def test_header_search_button_and_doctor_open(qtbot, pkgmgr, tmp_path, monkeypatch):
+    from abrekoptimizer import i18n
+    from abrekoptimizer.ui.doctor_tab import DoctorTab
+    from abrekoptimizer.ui.main_window import MainWindow
+
+    monkeypatch.setattr(i18n, "CONFIG_DIR", tmp_path)
+    w = MainWindow(pkgmgr)
+    qtbot.addWidget(w)
+    assert w.search_btn.text().startswith("Ara...")
+    doctor = w.tabs.widget(10)
+    assert isinstance(doctor, DoctorTab)
+    w.tabs.setCurrentIndex(10)
+    doctor.reload()
+    qtbot.waitUntil(lambda: doctor.report is not None, timeout=30000)
+    assert doctor.report is not None
+    assert doctor.copy_btn.isEnabled()
+    assert doctor.cards_layout.count() >= 1
+    w.close()
 
 
 def test_gamemode_health_score(qtbot, pkgmgr):

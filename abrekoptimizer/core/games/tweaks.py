@@ -122,6 +122,8 @@ def _check_thp(st: go.Status) -> bool | None:
 
 
 def _check_amd_gpu(st: go.Status) -> bool | None:
+    if st.amd_gpu_level:
+        return st.amd_gpu_level == "high"
     levels = _amd_gpu_perf_levels()
     if not levels:
         return None

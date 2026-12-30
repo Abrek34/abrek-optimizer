@@ -1,0 +1,56 @@
+# Maintainer: Abrek34 <abrek34@users.noreply.github.com>
+# AUR paketi: abrek-optimizer
+# Kaynak arşivi GitHub sürüm etiketinden alınır. İlk yayın öncesi sha256sums
+# değerini `updpkgsums` ile güncelleyin (aşağıdaki SKIP yalnızca şablon içindir).
+
+pkgname=abrek-optimizer
+pkgver=0.5.0
+pkgrel=1
+pkgdesc="Linux için kaldırma, sistem temizleme, performans izleme ve oyun profilleri aracı"
+arch=('any')
+url="https://github.com/Abrek34/abrek-optimizer"
+license=('custom')
+depends=(
+    'python'
+    'pyside6'
+    'python-psutil'
+)
+makedepends=(
+    'python-build'
+    'python-installer'
+    'python-setuptools'
+    'python-wheel'
+)
+optdepends=(
+    'polkit: pkexec tabanlı ayrıcalıklı yardımcı (önerilir)'
+    'gamemode: oyun performans profili'
+    'lib32-gamemode: 32-bit oyunlarda GameMode'
+    'mangohud: FPS/MangoHud katmanı'
+    'lib32-mangohud: 32-bit oyunlarda MangoHud'
+    'gamescope: mikro besteleyici'
+    'scx-scheds: scx yöneticisi'
+    'ananicy-cpp: otomatik öncelik yönetimi'
+    'irqbalance: IRQ dengeleme'
+    'power-profiles-daemon: güç profilleri'
+)
+source=("$pkgname-$pkgver.tar.gz::https://github.com/Abrek34/abrek-optimizer/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+    cd "$srcdir/$pkgname-$pkgver"
+    python -m build --wheel --no-isolation
+}
+
+check() {
+    cd "$srcdir/$pkgname-$pkgver"
+    python -m abrekoptimizer --version
+}
+
+package() {
+    cd "$srcdir/$pkgname-$pkgver"
+    python -m installer --destdir="$pkgdir" dist/*.whl
+    install -Dm644 "README.md" "$pkgdir/usr/share/doc/$pkgname/README.md"
+    install -Dm644 "AbrekOptimizer.desktop" "$pkgdir/usr/share/applications/abrekoptimizer.desktop"
+    install -Dm644 "assets/abrek-optimizer.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/abrek-optimizer.svg"
+    install -Dm755 "abrekoptimizer/privhelper.py" "$pkgdir/usr/lib/abrek-optimizer/privhelper.py"
+}

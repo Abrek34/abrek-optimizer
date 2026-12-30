@@ -15,7 +15,8 @@ class Status:
     cpu_driver: str = ""                   # amd-pstate-epp / intel_pstate / acpi-cpufreq
     cpu_governor: str = ""                 # performance / powersave / schedutil
     epp: str = ""                          # amd-pstate-epp tercihi
-    power_profile: str = ""                # power-profiles-daemon aktif profili
+    power_profile: str = ""
+    ppd_profiles: set[str] = field(default_factory=set)                # power-profiles-daemon aktif profili
     scx_running: str = ""                  # scx_bpfland / scx_lavd / ""
     scx_loader_active: bool = False
     tcp_cc: str = ""                       # bbr / cubic / bbr3
@@ -28,6 +29,7 @@ class Status:
     zswap_enabled: bool = False
     gpu_vendor: str = ""                   # NVIDIA / AMD / Intel
     gpu_name: str = ""
+    amd_gpu_level: str = ""                # power_dpm_force_performance_level (okunamazsa boş)
     amd_x3d_mode: str = ""                 # cache / frequency / ""
     amd_x3d_path: str = ""                 # gerçek sysfs yolu
     mitigations_off: bool = False

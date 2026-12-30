@@ -3,12 +3,16 @@
 #
 #   ./install.sh                 # sistem paketleri + kullanıcı kurulumu (etkileşimli)
 #   ./install.sh --gaming-tools  # oyun araçlarını da kur (gamemode, mangohud, ...)
-#   ./install.sh --yes           # etkileşimsiz (sudoers sorusu sorulmaz)
-#   ./install.sh --system-only   # yalnız sistem paketleri (root/sudo ile)
+#   ./install.sh --yes           # etkileşimsiz kurulum
+#   ./install.sh --system-only   # sistem paketleri + root yardımcı (sudo/root ile)
 #   ./install.sh --skip-system   # yalnız kullanıcı kurulumu (.venv, pip, menü)
-#   ./install.sh --check-missing # eksik paketleri listele (GUI/otomasyon)
+#   ./install.sh --install-helper # yalnız ayrıcalıklı yardımcıyı kur (pkexec)
+#   ./install.sh --remove-helper # yalnız ayrıcalıklı yardımcıyı kaldır
+#   ./install.sh --check-missing # eksik paketleri + yardımcı durumunu listele
 #   ./install.sh --uninstall     # kullanıcı kurulumunu kaldır (.venv dahil)
-#   ./install.sh --add-sudoers   # yalnız NOPASSWD sudoers kuralını ekle
+#
+# Ayrıcalıklı işlemler NOPASSWD sudoers yerine pkexec ile çalışan root sahipli
+# /usr/local/lib/abrek-optimizer/privhelper.py yardımcısı üzerinden yürütülür.
 set -euo pipefail
 
 APP_NAME="Abrek Optimizer"
@@ -19,17 +23,21 @@ ICON_DIR="$HOME/.local/share/icons/hicolor/scalable/apps"
 WRAPPER="$BIN_DIR/abrek-optimizer"
 DESKTOP_FILE="$APP_DIR/AbrekOptimizer.desktop"
 ICON_FILE="$ICON_DIR/abrek-optimizer.svg"
-SUDOERS_FILE="/etc/sudoers.d/90-abrek-optimizer"
+HELPER_SOURCE="$PROJECT_DIR/abrekoptimizer/privhelper.py"
+HELPER_DIR="/usr/local/lib/abrek-optimizer"
+HELPER_FILE="$HELPER_DIR/privhelper.py"
+LEGACY_SUDOERS="/etc/sudoers.d/90-abrek-optimizer"
 
 ASSUME_YES=0
 SKIP_SYSTEM=0
 SYSTEM_ONLY=0
 WITH_GAMING=0
-SUDOERS_MODE="ask"          # ask | yes | no
+SKIP_HELPER=0
+DO_INSTALL_HELPER=0
+DO_REMOVE_HELPER=0
 DO_UNINSTALL=0
 KEEP_VENV=0
 CHECK_MISSING=0
-LEGACY_ADD_SUDOERS=0
 SHOW_HELP=0
 
 usage() {
@@ -38,18 +46,21 @@ ${APP_NAME} kurulum betiği
 
 Kullanım: ./install.sh [seçenekler]
 
-  -y, --yes            Etkileşimsiz kurulum (sudoers kuralı sorulmaz)
-      --gaming-tools   Oyun araçlarını da kur: gamemode, mangohud, gamescope,
-                       scx-scheds, cachyos-settings, proton-cachyos, ananicy-cpp...
-      --skip-system    Sistem paketleri adımını atla (yalnız kullanıcı kurulumu)
-      --system-only    Yalnız sistem paketlerini kur (sudo/root ile; GUI kullanır)
-      --sudoers        NOPASSWD sudoers kuralını ekle (güvenlik riski — isteğe bağlı)
-      --no-sudoers     NOPASSWD sudoers kuralını ekleme / sorma
-      --check-missing  Eksik paketleri makine okunur biçimde listele ve çık
-      --uninstall      Kullanıcı kurulumunu kaldır (komut, menü girdisi, ikon, .venv)
-      --keep-venv      --uninstall ile .venv klasörünü koru
-      --add-sudoers    Yalnız sudoers kuralını ekle ve çık (eski seçenek)
-  -h, --help           Bu yardımı göster
+  -y, --yes             Etkileşimsiz kurulum
+      --gaming-tools    Oyun araçlarını da kur: gamemode, mangohud, gamescope,
+                        scx-scheds, cachyos-settings, proton-cachyos, ananicy-cpp...
+      --skip-system     Sistem adımını atla (yalnız kullanıcı kurulumu: .venv, pip, menü)
+      --system-only     Sistem paketlerini ve ayrıcalıklı yardımcıyı kur (sudo/root)
+      --skip-helper     Ayrıcalıklı yardımcıyı (privhelper) kurma
+      --install-helper  Yalnız ayrıcalıklı yardımcıyı kur ve çık (sudo/root)
+      --remove-helper   Yalnız ayrıcalıklı yardımcıyı ve eski sudoers kuralını kaldır
+      --check-missing   Eksik paketleri + yardımcı durumunu makine okunur listele
+      --uninstall       Kullanıcı kurulumunu kaldır (komut, menü girdisi, ikon, .venv)
+      --keep-venv       --uninstall ile .venv klasörünü koru
+  -h, --help            Bu yardımı göster
+
+Ayrıcalıklı işlemler NOPASSWD sudoers yerine pkexec ile çalışan root sahipli
+/usr/local/lib/abrek-optimizer/privhelper.py yardımcısı üzerinden yürütülür.
 EOF
 }
 
@@ -59,17 +70,17 @@ err()  { echo "[${APP_NAME}] HATA: $*" >&2; }
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        -y|--yes)         ASSUME_YES=1 ;;
-        --skip-system)    SKIP_SYSTEM=1 ;;
-        --system-only)    SYSTEM_ONLY=1 ;;
-        --gaming-tools)   WITH_GAMING=1 ;;
-        --sudoers)        SUDOERS_MODE="yes" ;;
-        --no-sudoers)     SUDOERS_MODE="no" ;;
-        --check-missing)  CHECK_MISSING=1 ;;
-        --uninstall)      DO_UNINSTALL=1 ;;
-        --keep-venv)      KEEP_VENV=1 ;;
-        --add-sudoers)    LEGACY_ADD_SUDOERS=1 ;;
-        -h|--help)        SHOW_HELP=1 ;;
+        -y|--yes)          ASSUME_YES=1 ;;
+        --skip-system)     SKIP_SYSTEM=1 ;;
+        --system-only)     SYSTEM_ONLY=1 ;;
+        --gaming-tools)    WITH_GAMING=1 ;;
+        --skip-helper)     SKIP_HELPER=1 ;;
+        --install-helper)  DO_INSTALL_HELPER=1 ;;
+        --remove-helper)   DO_REMOVE_HELPER=1 ;;
+        --check-missing)   CHECK_MISSING=1 ;;
+        --uninstall)       DO_UNINSTALL=1 ;;
+        --keep-venv)       KEEP_VENV=1 ;;
+        -h|--help)         SHOW_HELP=1 ;;
         *)
             err "Bilinmeyen seçenek: $1"
             usage >&2
@@ -351,41 +362,77 @@ verify_python() {
     return 0
 }
 
-add_sudoers_rule() {
-    local target_user="${SUDO_USER:-$USER}"
-    local bins="" b p tmp
-    for b in pacman apt-get dnf zypper journalctl systemctl sysctl tee find pkill gpasswd touch rm mv mkdir chmod; do
-        p="$(command -v "$b" 2>/dev/null || true)"
-        if [ -n "$p" ]; then
-            bins="${bins:+$bins, }$p"
-        fi
+helper_trusted() {
+    local f="${1:-$HELPER_FILE}" owner perm d dperm downer
+    [ -f "$f" ] || return 1
+    [ ! -L "$f" ] || return 1
+    [ -x "$f" ] || return 1
+    owner="$(stat -c '%u' "$f" 2>/dev/null || echo '')"
+    perm="$(stat -c '%a' "$f" 2>/dev/null || echo '')"
+    [ "$owner" = "0" ] || return 1
+    [[ "$perm" =~ ^[0-7]+$ ]] || return 1
+    (( (8#$perm & 8#022) == 0 )) || return 1
+    d="$(dirname "$f")"
+    while [ -n "$d" ] && [ "$d" != "/" ] && [ "$d" != "." ]; do
+        [ -d "$d" ] && [ ! -L "$d" ] || return 1
+        downer="$(stat -c '%u' "$d" 2>/dev/null || echo '')"
+        dperm="$(stat -c '%a' "$d" 2>/dev/null || echo '')"
+        [ "$downer" = "0" ] || return 1
+        [[ "$dperm" =~ ^[0-7]+$ ]] || return 1
+        (( (8#$dperm & 8#022) == 0 )) || return 1
+        d="$(dirname "$d")"
     done
-    if [ -z "$bins" ]; then
-        warn "sudoers kuralı için izin verilecek komut bulunamadı."
+    return 0
+}
+
+remove_legacy_sudoers() {
+    [ -f "$LEGACY_SUDOERS" ] || return 0
+    warn "Eski NOPASSWD sudoers kuralı bulundu: $LEGACY_SUDOERS — kaldırılıyor."
+    if pm_run rm -f "$LEGACY_SUDOERS"; then
+        log "Eski sudoers kuralı kaldırıldı."
+    else
+        warn "Eski sudoers kuralı kaldırılamadı: elle silin: sudo rm -f $LEGACY_SUDOERS"
+    fi
+}
+
+install_helper() {
+    if [ ! -f "$HELPER_SOURCE" ]; then
+        err "Yardımcı kaynağı bulunamadı: $HELPER_SOURCE"
         return 1
     fi
-    if [ "$(id -u)" -ne 0 ] && ! command -v sudo >/dev/null 2>&1; then
-        warn "sudo bulunamadı — sudoers kuralı eklenemiyor."
+    log "Ayrıcalıklı yardımcı kuruluyor: $HELPER_FILE"
+    if ! pm_run install -d -m 0755 -o root -g root "$HELPER_DIR"; then
+        err "Yardımcı klasörü oluşturulamadı: $HELPER_DIR"
         return 1
     fi
-    tmp="$(mktemp)"
-    echo "$target_user ALL=(root) NOPASSWD: $bins" > "$tmp"
-    chmod 0440 "$tmp"
-    if command -v visudo >/dev/null 2>&1; then
-        if ! visudo -cf "$tmp" >/dev/null 2>&1; then
-            rm -f "$tmp"
-            warn "sudoers kuralı doğrulanamadı (visudo -cf)."
-            return 1
+    if ! pm_run install -m 0755 -o root -g root "$HELPER_SOURCE" "$HELPER_FILE"; then
+        err "Yardımcı yazılamadı: $HELPER_FILE"
+        return 1
+    fi
+    remove_legacy_sudoers
+    if ! helper_trusted "$HELPER_FILE"; then
+        warn "Yardımcı kuruldu ama sahiplik/izin doğrulanamadı (root sahipli 0755 olmalı): $HELPER_FILE"
+        return 1
+    fi
+    log "Ayrıcalıklı yardımcı kuruldu (root, 0755): $HELPER_FILE"
+    return 0
+}
+
+remove_helper() {
+    local rc=0
+    if [ -e "$HELPER_FILE" ]; then
+        if pm_run rm -f "$HELPER_FILE"; then
+            log "Ayrıcalıklı yardımcı kaldırıldı: $HELPER_FILE"
+            pm_run rmdir "$HELPER_DIR" >/dev/null 2>&1 || true
+        else
+            warn "Yardımcı silinemedi: $HELPER_FILE"
+            rc=1
         fi
+    else
+        log "Ayrıcalıklı yardımcı zaten kurulu değil: $HELPER_FILE"
     fi
-    if pm_run install -m 0440 "$tmp" "$SUDOERS_FILE"; then
-        rm -f "$tmp"
-        log "Sudoers kuralı kuruldu: $SUDOERS_FILE ($target_user)"
-        return 0
-    fi
-    rm -f "$tmp"
-    warn "Sudoers kuralı yazılamadı: $SUDOERS_FILE"
-    return 1
+    remove_legacy_sudoers || true
+    return "$rc"
 }
 
 # ---------------------------------------------------------------------------
@@ -410,6 +457,11 @@ check_missing() {
     echo "distro ${distro}"
     echo "python ${has_py}"
     echo "venv ${has_venv}"
+    if helper_trusted "$HELPER_FILE"; then
+        echo "helper 1"
+    else
+        echo "helper 0"
+    fi
     if [ -z "$pm" ]; then
         return 0
     fi
@@ -499,26 +551,14 @@ uninstall_user_files() {
     log "${APP_NAME} kullanıcı kurulumu kaldırılıyor..."
     rm -f "$WRAPPER" "$DESKTOP_FILE" "$ICON_FILE"
 
-    if [ -f "$SUDOERS_FILE" ]; then
+    # Eski sürümden kalan NOPASSWD kuralı varsa temizle (yeni sürüm yazmaz).
+    if [ -f "$LEGACY_SUDOERS" ]; then
         if [ "$(id -u)" -eq 0 ]; then
-            if rm -f "$SUDOERS_FILE"; then
-                log "Sudoers kuralı silindi."
-            else
-                warn "Sudoers kuralı silinemedi: $SUDOERS_FILE"
-            fi
+            rm -f "$LEGACY_SUDOERS" && log "Eski sudoers kuralı silindi."
         elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
-            if sudo -n rm -f "$SUDOERS_FILE"; then
-                log "Sudoers kuralı silindi."
-            fi
-        elif [ -t 0 ] && command -v sudo >/dev/null 2>&1; then
-            log "Sudoers kuralı siliniyor (sudo şifresi gerekli)..."
-            if sudo rm -f "$SUDOERS_FILE"; then
-                log "Sudoers kuralı silindi."
-            else
-                warn "Sudoers kuralı silinemedi: $SUDOERS_FILE"
-            fi
+            sudo -n rm -f "$LEGACY_SUDOERS" && log "Eski sudoers kuralı silindi."
         else
-            log "NOT: Sudoers kuralını silmek için: sudo rm -f $SUDOERS_FILE"
+            log "NOT: Eski sudoers kuralını silmek için: sudo rm -f $LEGACY_SUDOERS"
         fi
     fi
 
@@ -537,36 +577,18 @@ uninstall_user_files() {
     log "Kaldırma tamam. Proje klasörü ve ayarlar korunuyor: $PROJECT_DIR"
 }
 
-ask_sudoers_interactive() {
-    echo ""
-    echo "[${APP_NAME}] ============================================================"
-    echo "[${APP_NAME}] ${APP_NAME} sistem komutlarını sudo ile çalıştırır."
-    echo "[${APP_NAME}] Şifre sormadan çalışması için bir kez sudo şifresi gerekir ve"
-    echo "[${APP_NAME}] ${SUDOERS_FILE} dosyası oluşturulur."
-    echo "[${APP_NAME}] Onaylıyor musunuz?"
-    echo "[${APP_NAME}] ============================================================"
-    local yn
-    read -r -p "[${APP_NAME}] sudoers kuralı eklensin mi? [E/h] " yn
-    case "${yn:-e}" in
-        e|E|y|Y|"")
-            log "sudoers şifresiz kuralı ekleniyor (bir kez şifre istenecek)..."
-            if ! add_sudoers_rule; then
-                warn "sudoers kuralı eklenemedi (şifre sorulmaya devam eder)."
-            fi
-            ;;
-        *)
-            log "sudoers kuralı eklenmedi; her işlemde şifre sorulacak."
-            ;;
-    esac
-}
-
 # ---------------------------------------------------------------------------
 # Ana akış
 # ---------------------------------------------------------------------------
 SYS_PM="$(detect_pm)"
 
-if [ "$LEGACY_ADD_SUDOERS" = 1 ]; then
-    add_sudoers_rule
+if [ "$DO_INSTALL_HELPER" = 1 ]; then
+    install_helper
+    exit $?
+fi
+
+if [ "$DO_REMOVE_HELPER" = 1 ]; then
+    remove_helper
     exit $?
 fi
 
@@ -577,35 +599,54 @@ fi
 
 if [ "$DO_UNINSTALL" = 1 ]; then
     uninstall_user_files
+    if [ "$(id -u)" -eq 0 ]; then
+        remove_helper || warn "Ayrıcalıklı yardımcı tamamen kaldırılamadı."
+    elif [ -e "$HELPER_FILE" ] || [ -f "$LEGACY_SUDOERS" ]; then
+        warn "Sistem yardımcısı/eski sudoers hâlâ kurulu. Kaldırmak için: sudo $0 --remove-helper"
+    fi
     exit 0
 fi
 
 if [ "$SYSTEM_ONLY" = 1 ]; then
-    if ! install_system_groups "$SYS_PM"; then
-        err "Sistem paketleri kurulamadı."
-        exit 1
+    if [ -n "$SYS_PM" ]; then
+        if ! install_system_groups "$SYS_PM"; then
+            err "Sistem paketleri kurulamadı."
+            exit 1
+        fi
+    else
+        warn "Desteklenen paket yöneticisi bulunamadı — sistem paketleri adımı atlandı."
+    fi
+    if [ "$SKIP_HELPER" = 0 ]; then
+        if ! install_helper; then
+            err "Ayrıcalıklı yardımcı kurulamadı."
+            exit 1
+        fi
+    else
+        log "Ayrıcalıklı yardımcı kurulumu atlandı (--skip-helper)."
     fi
     if ! verify_python; then
         exit 1
     fi
-    if [ "$SUDOERS_MODE" = "yes" ]; then
-        if ! add_sudoers_rule; then
-            err "sudoers kuralı eklenemedi."
-            exit 1
-        fi
-    fi
     exit 0
 fi
 
-# 1) Sistem bağımlılıkları
+# 1) Sistem bağımlılıkları + ayrıcalıklı yardımcı
 if [ "$SKIP_SYSTEM" = 0 ]; then
     if [ -n "$SYS_PM" ]; then
         install_system_groups "$SYS_PM" || warn "Sistem paketleri tam olarak kurulamadı."
     else
         warn "Desteklenen paket yöneticisi bulunamadı — sistem paketleri adımı atlandı."
     fi
+    if [ "$SKIP_HELPER" = 0 ]; then
+        log "Ayrıcalıklı yardımcı kuruluyor (sudo şifresi gerekebilir)..."
+        if ! install_helper; then
+            warn "Ayrıcalıklı yardımcı kurulamadı — ayrıcalıklı işlemler terminal (sudo) ile yapılır."
+        fi
+    else
+        log "Ayrıcalıklı yardımcı kurulumu atlandı (--skip-helper)."
+    fi
 else
-    log "Sistem paketleri adımı atlandı (--skip-system)."
+    log "Sistem adımı atlandı (--skip-system)."
 fi
 
 if ! verify_python; then
@@ -625,21 +666,3 @@ case ":$PATH:" in
 esac
 
 log "Kurulum tamam. Çalıştır: abrek-optimizer  (veya ./run.sh)"
-
-# 4) İsteğe bağlı: sudo şifresiz kural (NOPASSWD)
-if [ "$SUDOERS_MODE" = "yes" ]; then
-    if ! add_sudoers_rule; then
-        warn "sudoers kuralı eklenemedi (şifre sorulmaya devam eder)."
-    fi
-elif [ "$SUDOERS_MODE" = "ask" ]; then
-    if [ "$ASSUME_YES" = 1 ]; then
-        log "Etkileşimsiz kurulum — sudoers kuralı atlandı (eklemek için: --sudoers)."
-    elif [ "${ABREK_NOPASSWD:-1}" != "1" ]; then
-        log "ABREK_NOPASSWD=0 — sudoers kuralı istenmedi."
-    elif [ -t 0 ]; then
-        ask_sudoers_interactive
-    else
-        log "Etkileşimli terminal yok — sudoers kuralı atlanıyor."
-        log "Elle eklemek için: sudo ./install.sh --add-sudoers"
-    fi
-fi

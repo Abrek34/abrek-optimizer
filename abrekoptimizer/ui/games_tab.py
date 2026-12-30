@@ -41,7 +41,7 @@ from abrekoptimizer.i18n import tr as _
 from abrekoptimizer.ui import theme
 from abrekoptimizer.ui.game_tab import GameStatusWorker
 from abrekoptimizer.ui.plan_dialog import PlanDialog
-from abrekoptimizer.ui.runtime import confirm_and_run, run_in_app
+from abrekoptimizer.ui.runtime import Step, run_steps
 
 # Genel amaçlı ortam değişkeni seçenekleri: (anahtar, varsayılan değer)
 ENV_OPTIONS: tuple[tuple[str, str], ...] = (
@@ -85,6 +85,7 @@ class GamesTab(QWidget):
         self._builder_env_checks: dict[str, QCheckBox] = {}
         self._builder_env_values: dict[str, str] = {}
         self._builder_wrappers: dict[str, QCheckBox] = {}
+        self._builder_abrek_chk: QCheckBox | None = None
         self._builder_args: QLineEdit | None = None
         self._builder_gamescope_args: QLineEdit | None = None
         self._builder_result: QLineEdit | None = None
@@ -277,6 +278,27 @@ class GamesTab(QWidget):
         self._current_game = None
         self._clear_detail(_("Gösterilecek oyun yok."))
 
+    def select_game(self, game_id: str) -> bool:
+        """Kimliğe göre oyunu seçer (global arama / dış çağrılar için)."""
+        item = self._items.get(game_id)
+        if item is None:
+            return False
+        if item.isHidden():
+            self.search_edit.blockSignals(True)
+            self.search_edit.clear()
+            self.search_edit.blockSignals(False)
+            self.filter_combo.blockSignals(True)
+            self.filter_combo.setCurrentIndex(0)
+            self.filter_combo.blockSignals(False)
+            self._apply_filter()
+            item = self._items.get(game_id)
+            if item is None:
+                return False
+        self.games_list.setCurrentItem(item)
+        self.games_list.scrollToItem(item)
+        self._on_selection_changed(item)
+        return True
+
     def _on_selection_changed(self, current: QListWidgetItem | None, _previous=None) -> None:
         if current is None:
             return
@@ -309,6 +331,7 @@ class GamesTab(QWidget):
         self._worker.start()
 
     def refresh_all(self) -> None:
+        go.clear_status_cache()
         self._scan_installed()
         self._populate_list()
         self.reload_status()
@@ -348,6 +371,7 @@ class GamesTab(QWidget):
         self._builder_env_checks = {}
         self._builder_env_values = {}
         self._builder_wrappers = {}
+        self._builder_abrek_chk = None
         self._builder_args = None
         self._builder_gamescope_args = None
         self._builder_result = None
@@ -553,6 +577,17 @@ class GamesTab(QWidget):
             cb.toggled.connect(self._update_builder)
             w_grid.addWidget(cb, idx // 3, idx % 3)
             self._builder_wrappers[wkey] = cb
+        self._builder_abrek_chk = QCheckBox(
+            _("Abrek Optimizer sarmalayıcısı — oyun açılırken profili/tweak'leri uygula, çıkışta geri al")
+        )
+        self._builder_abrek_chk.setChecked(game.launch.abrek_wrap)
+        self._builder_abrek_chk.setToolTip(
+            _("Başlatma seçeneklerine 'abrek-optimizer --game {appid}' ekler. Oyun başlarken "
+              "sistem ayarları oturumluk uygulanır, oyun kapanınca eski haline döner.").format(
+                  appid=game.steam_appid)
+        )
+        self._builder_abrek_chk.toggled.connect(self._update_builder)
+        w_grid.addWidget(self._builder_abrek_chk, len(WRAPPER_LABELS) // 3 + 1, 0, 1, 3)
         v.addLayout(w_grid)
 
         args_row = QHBoxLayout()
@@ -629,6 +664,10 @@ class GamesTab(QWidget):
             cb.blockSignals(True)
             cb.setChecked(key in game.launch.wrappers)
             cb.blockSignals(False)
+        if self._builder_abrek_chk is not None:
+            self._builder_abrek_chk.blockSignals(True)
+            self._builder_abrek_chk.setChecked(game.launch.abrek_wrap)
+            self._builder_abrek_chk.blockSignals(False)
         if self._builder_args is not None:
             self._builder_args.blockSignals(True)
             self._builder_args.setText(" ".join(shlex.quote(a) for a in game.launch.game_args))
@@ -660,9 +699,14 @@ class GamesTab(QWidget):
             self._builder_gamescope_args.setEnabled(gamescope_checked)
         gw_text = self._builder_gamescope_args.text() if self._builder_gamescope_args is not None else "-f"
         gw_args = tuple(gw_text.split()) or ("-f",)
+        abrek_wrap = bool(self._builder_abrek_chk is not None and self._builder_abrek_chk.isChecked())
         try:
             text = launch.build_launch_options(
-                LaunchConfig(env=env, wrappers=wrappers, game_args=args, gamescope_args=gw_args)
+                LaunchConfig(
+                    env=env, wrappers=wrappers, game_args=args,
+                    gamescope_args=gw_args, abrek_wrap=abrek_wrap,
+                ),
+                appid=self._current_game.steam_appid,
             )
         except ValueError as e:
             self._builder_result.setText("")
@@ -797,22 +841,18 @@ class GamesTab(QWidget):
             QMessageBox.information(self, _("Bilgi"), _("Uygulanacak komut yok."))
             return
         body = _("'{title}' uygulanacak. Emin misiniz?").format(title=tw.title) + "\n\n" + tw.description
-        cmd = self._join_commands(cmds)
-        if confirm_and_run(self, cmd, body=body):
-            history.record("oyun_tweak", f"{self._current_game.name if self._current_game else ''}: {tw.title}")
-
-    @staticmethod
-    def _join_commands(cmds: list[list[str]]) -> list[str]:
-        """Birden çok komutu tek terminal çağrısında sırayla çalıştırılacak biçimde birleştirir."""
-        if len(cmds) == 1:
-            return cmds[0]
-        parts: list[str] = []
-        for c in cmds:
-            if len(c) == 3 and c[0] == "bash" and c[1] == "-lc":
-                parts.append(f"( {c[2]} )")
-            else:
-                parts.append(shlex.join(c))
-        return ["bash", "-lc", " && ".join(parts)]
+        reply = QMessageBox.question(
+            self, _("Onayla"), body, QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+        )
+        if reply != QMessageBox.Yes:
+            return
+        steps = [Step(label=tw.title, command=c) for c in cmds]
+        title = _("Oyun tweak'i: {title}").format(title=tw.title)
+        outcome = run_steps(self, title, steps, snapshot_context=title)
+        if outcome.executed:
+            game_name = self._current_game.name if self._current_game else ""
+            history.record("oyun_tweak", f"{game_name}: {tw.title}")
+            self.reload_status()
 
     def _apply_missing(self, game: GameProfile, applicable: list[tweaks.Tweak]) -> None:
         st = self._status
@@ -829,22 +869,19 @@ class GamesTab(QWidget):
         reply = QMessageBox.warning(
             self,
             _("Onayla"),
-            _("Toplam {n} ayar terminalde sırayla uygulanacak.").format(n=len(applied)) + f"\n\n{listed}",
+            _("Toplam {n} ayar uygulanacak. Önce otomatik snapshot alınır; adımlar tek tek "
+              "gösterilir ve ilk hatada durulur.").format(n=len(applied)) + f"\n\n{listed}",
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.No,
         )
         if reply != QMessageBox.Yes:
             return
-        parts: list[str] = []
-        for c in cmds:
-            if len(c) == 3 and c[0] == "bash" and c[1] == "-lc":
-                parts.append(f"( {c[2]} )")
-            else:
-                parts.append(shlex.join(c))
-        full = " && ".join(parts)
+        steps = [Step(label=desc, command=cmd) for desc, cmd in zip(descs, cmds, strict=True)]
         history.record("oyun_profil_uygulama", f"{game.name}: {len(applied)} tweak")
-        run_in_app(self, _("Oyun profili uygulanıyor: {name}").format(name=game.name), ["bash", "-lc", full])
-        self.reload_status()
+        title = _("Oyun profili uygulanıyor: {name}").format(name=game.name)
+        outcome = run_steps(self, title, steps, snapshot_context=title)
+        if outcome.executed:
+            self.reload_status()
 
     def _build_tweaks_group(self, game: GameProfile) -> QGroupBox:
         grp = QGroupBox(_("Sistem Optimizasyonları (bu oyun için)"))

@@ -41,8 +41,8 @@ class CleanerTab(QWidget):
         layout = QVBoxLayout(self)
 
         info = QLabel(_(
-            "Temizlenecek hedefleri seçin. <b>Root</b> gerektiren öğeler için "
-            "terminal açılıp şifre istenecektir."
+            "Temizlenecek hedefleri seçin. <b>Root</b> gerektiren öğeler pkexec "
+            "yardımcısıyla (yardımcı yoksa terminalde sudo ile) çalıştırılır."
         ))
         info.setWordWrap(True)
         layout.addWidget(info)
@@ -155,25 +155,41 @@ class CleanerTab(QWidget):
 
     def _clean_root(self, t: cl.CleanTarget):
         import shlex
+        if not t.root_op:
+            QMessageBox.warning(
+                self, _("Hata"),
+                _("'{label}' için güvenli root işlemi tanımlı değil.").format(label=_(t.label)),
+            )
+            return
         if t.root_command is not None:
             cmd = list(t.root_command)
+            label = _(t.label)
         else:
             cmds = []
             for p in t.paths:
                 if p.exists():
-                    cmds.append(f"sudo find {shlex.quote(str(p))} -mindepth 1 -delete 2>/dev/null || true")
+                    cmds.append(
+                        f"sudo find {shlex.quote(str(p))} -mindepth 1 -delete 2>/dev/null || true"
+                    )
             if not cmds:
                 return
             cmd = ["bash", "-lc", " ; ".join(cmds)]
+            label = _(t.label)
         reply = QMessageBox.question(
             self, _("Onayla"),
-            _("'{label}' root ile temizlenecek. Emin misiniz?").format(label=_(t.label)),
+            _("'{label}' root ile temizlenecek. Emin misiniz?").format(label=label),
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
         )
         if reply != QMessageBox.Yes:
             return
-        run_in_app(self, _(t.label), cmd)
-        self.log.append(_("↗ {label}: uygulamada çalıştırıldı (root)").format(label=_(t.label)))
+        outcome = run_in_app(self, label, cmd, ops=[t.root_op])
+        if outcome.executed:
+            if outcome.fallback:
+                self.log.append(_("↗ {label}: terminalde başlatıldı (root)").format(label=label))
+            elif outcome.ok:
+                self.log.append(_("✓ {label}: temizlendi (root)").format(label=label))
+            else:
+                self.log.append(_("✗ {label}: temizlenemedi (root)").format(label=label))
 
     def vacuum(self):
         reply = QMessageBox.question(
@@ -183,4 +199,9 @@ class CleanerTab(QWidget):
         )
         if reply == QMessageBox.Yes:
             history.record("journal_vacuum")
-            run_in_app(self, _("Journal vacuum"), ["sudo", "journalctl", "--vacuum-time=7d"])
+            outcome = run_in_app(
+                self, _("Journal vacuum"), ["sudo", "journalctl", "--vacuum-time=7d"],
+                ops=[{"op": "journal_vacuum", "days": 7}],
+            )
+            if outcome.executed and outcome.ok:
+                notify(_("Journal vacuum"), _("Eski journal log'ları temizlendi."))

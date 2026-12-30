@@ -1,6 +1,9 @@
 """Oyun / Sistem Performans Modu sekmesi."""
 from __future__ import annotations
 
+import datetime
+import html
+
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (
     QComboBox,
@@ -26,7 +29,7 @@ from abrekoptimizer.core import snapshot as snap
 from abrekoptimizer.i18n import tr as _
 from abrekoptimizer.ui import theme
 from abrekoptimizer.ui.plan_dialog import PlanDialog
-from abrekoptimizer.ui.runtime import confirm_and_run, notify, run_in_app
+from abrekoptimizer.ui.runtime import Step, confirm_and_run, notify, run_steps
 
 
 class GameStatusWorker(QThread):
@@ -77,7 +80,7 @@ class GameModeTab(QWidget):
         self.apply_all_btn.clicked.connect(self._apply_all)
         row.addWidget(self.apply_all_btn)
         self.refresh_btn = QPushButton(_("Durumu yenile"))
-        self.refresh_btn.clicked.connect(self.reload)
+        self.refresh_btn.clicked.connect(self._manual_reload)
         row.addWidget(self.refresh_btn)
         row.addStretch(1)
         rec_lay.addLayout(row)
@@ -271,6 +274,22 @@ class GameModeTab(QWidget):
         # ================================================================ 6) Profiller & Snapshot
         page = self._page(_("Profiller & Snapshot"), "document-save", theme.VIOLET)
 
+        last_box = QGroupBox(_("Son işlem ve geri alma"))
+        last_lay = QVBoxLayout(last_box)
+        last_lay.setSpacing(6)
+        self.last_op_label = QLabel()
+        self.last_op_label.setWordWrap(True)
+        self.last_op_label.setProperty("role", "caption")
+        last_lay.addWidget(self.last_op_label)
+        last_row = QHBoxLayout()
+        self.undo_btn = QPushButton(_("Son işlemi geri al"))
+        self.undo_btn.clicked.connect(self._undo_last_operation)
+        last_row.addWidget(self.undo_btn)
+        last_row.addStretch(1)
+        last_lay.addLayout(last_row)
+        page.addWidget(last_box)
+        self._refresh_last_operation()
+
         prof_box = QGroupBox(_("Profiller"))
         pf2 = QFormLayout(prof_box)
         self.profile_combo = QComboBox()
@@ -332,6 +351,8 @@ class GameModeTab(QWidget):
         self._worker: GameStatusWorker | None = None
         self._last_status = None
         self._pending_score: int | None = None
+        self._pre_apply_snapshot: snap.SystemSnapshot | None = None
+        self._notice_html = ""
         self.reload()
 
     def _page(self, title: str, icon_name: str, color: str) -> QVBoxLayout:
@@ -358,6 +379,10 @@ class GameModeTab(QWidget):
     def open_recommendations(self) -> None:
         """Öneriler alt sekmesini açar."""
         self.subtabs.setCurrentIndex(0)
+
+    def _manual_reload(self):
+        go.clear_status_cache()
+        self.reload()
 
     def reload(self):
         if self._worker and self._worker.isRunning():
@@ -415,6 +440,8 @@ class GameModeTab(QWidget):
         row("Transparent Hugepage", st.thp)
         row("zram / zswap", f"zram={_('aktif') if st.zram_active else _('kapalı')}  |  zswap={_('aktif') if st.zswap_enabled else _('kapalı')}")
         row("GPU", f"{st.gpu_vendor}  {st.gpu_name}")
+        if st.gpu_vendor == "AMD":
+            row("AMD GPU seviyesi", st.amd_gpu_level or _("okunamadı"))
         if st.amd_x3d_mode:
             row("AMD 3D V-Cache modu", st.amd_x3d_mode)
         row("Mitigations off", _("EVET") if st.mitigations_off else _("hayır"))
@@ -432,26 +459,45 @@ class GameModeTab(QWidget):
         # önerileri üret
         self._recommendations = go.recommended_for_competitive_fps(st)
         new_score = self._health_score(self._recommendations)
+        extra: list[str] = []
         if self._pending_score is not None:
             delta = new_score - self._pending_score
             sign = "+" if delta >= 0 else ""
-            msg = _("Uygulama sonrası sağlık skoru: <b>{s}/100</b> ({sign}{d})").format(
-                s=new_score, sign=sign, d=delta)
-            self.rec_log.append(msg)
+            extra.append(_("Uygulama sonrası sağlık skoru: <b>{s}/100</b> ({sign}{d})").format(
+                s=new_score, sign=sign, d=delta))
             notify(_("Optimizasyon skoru"), f"{new_score}/100 ({sign}{delta})")
             history.record("skor_degisimi", f"{self._pending_score} → {new_score}")
             self._pending_score = None
+        if self._pre_apply_snapshot is not None:
+            diff = snap.diff_from_status(self._pre_apply_snapshot, st)
+            if diff:
+                diff_lines = [
+                    f"{html.escape(d.label)}: <code>{html.escape(d.before)}</code> → <code>{html.escape(d.after)}</code>"
+                    for d in diff
+                ]
+                extra.append(
+                    "<b>" + _("Uygulanan değişiklikler:") + "</b><br/>" + "<br/>".join(diff_lines)
+                )
+            else:
+                extra.append("<i>" + _("Değişiklik algılanmadı.") + "</i>")
+            self._pre_apply_snapshot = None
+        if self._notice_html:
+            extra.append(self._notice_html)
+            self._notice_html = ""
         if not self._recommendations:
-            self.rec_log.setHtml(_(
+            base_html = _(
                 "<b>✓ Sistem zaten optimize görünüyor.</b><br/>"
                 "Oyunu başlatırken Steam launch options'a "
                 "<code>game-performance %command%</code> eklemeyi unutmayın."
-            ))
+            )
         else:
             lines = [_("<b>Şu öneriler uygulanabilir:</b><br/>")]
             for i, r in enumerate(self._recommendations, 1):
                 lines.append(f"{i}. <b>{r.title}</b> — {r.rationale}")
-            self.rec_log.setHtml("<br/>".join(lines))
+            base_html = "<br/>".join(lines)
+        if extra:
+            base_html += "<br/><br/>" + "<br/><br/>".join(extra)
+        self.rec_log.setHtml(base_html)
 
     def _health_score(self, recs) -> int:
         crit = sum(1 for r in recs if r.severity == "critical")
@@ -465,6 +511,27 @@ class GameModeTab(QWidget):
         self.refresh_btn.setText(_("Durumu yenile"))
         QMessageBox.warning(self, _("Hata"), msg)
 
+    def _apply_steps(
+        self, title: str, steps: list[Step], *, snapshot_context: str = "",
+        pending_score: bool = True,
+    ):
+        """Adımları plan penceresinde yürütür; otomatik snapshot ve fark gösterimi."""
+        outcome = run_steps(self, title, steps, snapshot_context=snapshot_context or title)
+        if not outcome.executed:
+            return outcome
+        if outcome.snapshot_name and not outcome.fallback:
+            self._pre_apply_snapshot = snap.load(outcome.snapshot_name)
+        if pending_score and not outcome.fallback and self._recommendations is not None:
+            self._pending_score = self._health_score(self._recommendations)
+        if outcome.fallback:
+            self._notice_html = (
+                "<i>" + _("İşlem terminalde çalıştırıldı; tamamlanınca 'Durumu yenile'ye basın.") + "</i>"
+            )
+        self._refresh_snapshots()
+        self._refresh_last_operation()
+        self.reload()
+        return outcome
+
     def _apply_all(self):
         if not self._recommendations:
             QMessageBox.information(self, _("Bilgi"), _("Uygulanacak öneri yok."))
@@ -473,33 +540,31 @@ class GameModeTab(QWidget):
         # Plan dialog: komutları önizle (dry-run)
         all_cmds = []
         descs = []
+        steps: list[Step] = []
         for r in self._recommendations:
             for cmd in r.commands:
                 all_cmds.append(cmd)
                 descs.append(r.title)
-        if all_cmds:
-            plan = PlanDialog(self, _("Uygulama Planı"), all_cmds, descs)
-            if not plan.exec() or not plan.accepted_plan:
-                return
+                steps.append(Step(label=r.title, command=cmd))
+        if not steps:
+            QMessageBox.information(
+                self, _("Bilgi"), _("Uygulanacak komut yok (sadece bilgi önerileri).")
+            )
+            return
+        plan = PlanDialog(self, _("Uygulama Planı"), all_cmds, descs)
+        if not plan.exec() or not plan.accepted_plan:
+            return
         reply = QMessageBox.warning(
             self, _("Onayla"),
-            _("Toplam {n} öneri terminalde sırayla çalıştırılacak.").format(n=len(self._recommendations))
+            _("Toplam {n} öneri uygulanacak. Önce otomatik snapshot alınır; adımlar "
+              "tek tek gösterilir ve ilk hatada durulur.").format(n=len(self._recommendations))
             + f"\n\n{body}",
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
         )
         if reply != QMessageBox.Yes:
             return
-        # Tüm komutları tek terminalde && ile zincirle (kullanıcı bir kez şifre girer)
-        import shlex
-        chain = []
-        for r in self._recommendations:
-            for cmd in r.commands:
-                chain.append(" ".join(shlex.quote(c) for c in cmd))
-        full = " ; ".join(chain) if chain else "echo 'Uygulanacak komut yok (sadece bilgi önerileri).'"
         history.record("oneri_uygulama", f"{len(self._recommendations)} öneri")
-        self._pending_score = self._health_score(self._recommendations)
-        run_in_app(self, _("Öneriler uygulanıyor"), ["bash", "-lc", full])
-        self.reload()
+        self._apply_steps(_("Öneriler uygulanıyor"), steps, snapshot_context=_("Önerileri uygula"))
 
     # ---------- Profil yönetimi ----------
     def _refresh_profiles(self):
@@ -529,24 +594,20 @@ class GameModeTab(QWidget):
         p = prof.load_all().get(name)
         if p is None:
             return
-        cmds = p.commands()
-        if not cmds:
+        labeled = p.commands_labeled()
+        if not labeled:
             QMessageBox.information(self, _("Bilgi"), _("Bu profilde uygulanacak ayar yok."))
             return
-        import shlex
-        full = " ; ".join(" ".join(shlex.quote(x) for x in cmd) for cmd in cmds)
+        steps = [Step(label=label, command=cmd) for label, cmd in labeled]
         reply = QMessageBox.question(
             self, _("Onayla"),
-            _("'{name}' profili uygulanacak. Emin misiniz?").format(name=name),
+            _("'{name}' profili uygulanacak. Önce otomatik snapshot alınır. Emin misiniz?").format(name=name),
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
         )
         if reply != QMessageBox.Yes:
             return
         history.record("profil_uygulama", name)
-        if self._recommendations is not None:
-            self._pending_score = self._health_score(self._recommendations)
-        run_in_app(self, f"{_('Profil')}: {name}", ["bash", "-lc", full])
-        self.reload()
+        self._apply_steps(f"{_('Profil')}: {name}", steps, snapshot_context=f"Profil: {name}")
 
     def _profile_delete(self):
         name = self.profile_combo.currentText()
@@ -559,11 +620,59 @@ class GameModeTab(QWidget):
             self._refresh_profiles()
             history.record("profil_silme", name)
 
-    # ---------- Snapshot yönetimi ----------
+    # ---------- Snapshot yönetimi & geri alma ----------
+    def _refresh_last_operation(self):
+        op = snap.get_last_operation()
+        if op and hasattr(self, "last_op_label"):
+            ts_val = op.get("ts") or 0
+            try:
+                ts = datetime.datetime.fromtimestamp(float(ts_val)).strftime("%Y-%m-%d %H:%M")
+            except (TypeError, ValueError, OSError):
+                ts = "—"
+            desc = str(op.get("description") or "—")
+            self.last_op_label.setText(
+                _("Son işlem: {desc} ({ts})\nGeri alma noktası: {name}").format(
+                    desc=desc, ts=ts, name=op.get("snapshot", "—"))
+            )
+            self.undo_btn.setEnabled(True)
+        elif hasattr(self, "last_op_label"):
+            self.last_op_label.setText(_("Geri alınabilir kayıtlı bir işlem yok."))
+            self.undo_btn.setEnabled(False)
+
     def _refresh_snapshots(self):
         self.snap_combo.clear()
         for s in snap.list_snapshots():
             self.snap_combo.addItem(s.name, s.name)
+
+    def _undo_last_operation(self):
+        op = snap.get_last_operation()
+        if not op:
+            QMessageBox.information(self, _("Bilgi"), _("Geri alınabilir kayıtlı bir işlem yok."))
+            return
+        name = str(op.get("snapshot") or "")
+        s = snap.load(name)
+        if s is None:
+            QMessageBox.warning(self, _("Hata"), _("Snapshot yüklenemedi."))
+            self._refresh_last_operation()
+            return
+        steps = [Step(label=label, command=cmd) for label, cmd in snap.restore_steps(s)]
+        if not steps:
+            QMessageBox.information(self, _("Bilgi"), _("Geri yüklenecek ayar yok."))
+            return
+        reply = QMessageBox.question(
+            self, _("Onayla"),
+            _("Son işlem geri alınacak: {desc}\nGeri alma noktası: {name}\n\n"
+              "Mevcut durumun otomatik snapshot'ı da alınacak. Emin misiniz?").format(
+                  desc=op.get("description", "—"), name=name),
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
+        history.record("son_islem_geri_alma", f"{op.get('description', '')} ({name})")
+        self._apply_steps(
+            _("Son işlemi geri al"), steps,
+            snapshot_context=_("Geri alma öncesi"), pending_score=False,
+        )
 
     def _snapshot_save(self):
         name = self.snap_name_edit.text().strip()
@@ -588,25 +697,27 @@ class GameModeTab(QWidget):
             return
         s = snap.load(name)
         if s is None:
-            QMessageBox.warning(self, _("Hata"), _("Snapshot yuklenemedi."))
+            QMessageBox.warning(self, _("Hata"), _("Snapshot yüklenemedi."))
             return
-        cmds = snap.restore_commands(s)
-        if not cmds:
-            QMessageBox.information(self, _("Bilgi"), _("Geri yuklenecek ayar yok."))
+        steps = [Step(label=label, command=cmd) for label, cmd in snap.restore_steps(s)]
+        if not steps:
+            QMessageBox.information(self, _("Bilgi"), _("Geri yüklenecek ayar yok."))
             return
-        import shlex
-        full = " ; ".join(" ".join(shlex.quote(x) for x in cmd) for cmd in cmds)
         reply = QMessageBox.question(
             self, _("Onayla"),
-            _("'{name}' snapshot'ına geri dönülecek. Emin misiniz?\n\n").format(name=name)
+            _("'{name}' snapshot'ına geri dönülecek. Önce mevcut durumun otomatik snapshot'ı "
+              "alınacak. Emin misiniz?\n\n").format(name=name)
             + snap.format_snapshot(s),
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
         )
         if reply != QMessageBox.Yes:
             return
         history.record("snapshot_geri_yukleme", name)
-        run_in_app(self, _("Snapshot geri yükleme"), ["bash", "-lc", full])
-        self.reload()
+        self._apply_steps(
+            _("Snapshot geri yükleme"), steps,
+            snapshot_context=_("Snapshot geri yükleme: {name}").format(name=name),
+            pending_score=False,
+        )
 
     def _snapshot_delete(self):
         name = self.snap_combo.currentData()
@@ -617,3 +728,4 @@ class GameModeTab(QWidget):
         snap.delete(name)
         history.record("snapshot_silme", name)
         self._refresh_snapshots()
+        self._refresh_last_operation()

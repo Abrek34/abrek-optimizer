@@ -168,11 +168,17 @@ def recommended_for_competitive_fps(st: Status) -> list[Recommendation]:
             "warn",
         ))
 
-    # 10) AMD GPU performans seviyesi — WARN
-    if st.gpu_vendor == "AMD":
+    # 10) AMD GPU performans seviyesi — WARN (seviye 'high' değilse veya okunamadıysa)
+    if st.gpu_vendor == "AMD" and st.amd_gpu_level != "high":
+        if st.amd_gpu_level:
+            gpu_state = f"Şu an '{st.amd_gpu_level}' seviyesinde."
+        else:
+            gpu_state = (
+                "Şu anki seviye okunamadı (sürücü meşgul olabilir; AMD varsayılanı genellikle 'auto')."
+            )
         recs.append(Recommendation(
             "AMD GPU: power_dpm_force_performance_level=high",
-            "AMD GPU güç seviyesi 'auto' kaldığında oyun sırasında clock'lar düşebilir; bu da düşük FPS "
+            gpu_state + " 'auto' kaldığında oyun sırasında GPU clock'ları düşebilir; bu da düşük FPS "
             "ve stutter yapar. 'high' clock'ları yukarıda tutar. Oturumluktur (yeniden başlatmada sıfırlanır).",
             [cmd_amd_gpu_perf_level("high")],
             "warn",

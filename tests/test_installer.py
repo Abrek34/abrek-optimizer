@@ -27,6 +27,23 @@ case "${1:-}" in
     echo "distro TestLinux"
     echo "python 1"
     echo "venv 1"
+    if [ -n "${FAKE_HELPER_PATH:-}" ] && [ -f "$FAKE_HELPER_PATH" ]; then
+      echo "helper 1"
+    else
+      echo "helper 0"
+    fi
+    ;;
+  --system-only)
+    echo "[Fake] sistem: $*"
+    if [[ " $* " != *" --skip-helper "* ]] && [ -n "${FAKE_HELPER_PATH:-}" ]; then
+      mkdir -p "$(dirname "$FAKE_HELPER_PATH")"
+      printf '#!/usr/bin/python3\\n' > "$FAKE_HELPER_PATH"
+      chmod 0755 "$FAKE_HELPER_PATH"
+    fi
+    ;;
+  --remove-helper)
+    echo "[Fake] yardimci kaldiriliyor"
+    rm -f "${FAKE_HELPER_PATH:-/nonexistent-abrek-helper}"
     ;;
   --yes)
     echo "[Fake] kullanici kurulumu basliyor"
@@ -89,9 +106,22 @@ def test_install_help_and_unknown_option():
     assert proc.returncode == 0
     assert "--gaming-tools" in proc.stdout
     assert "--uninstall" in proc.stdout
+    assert "--install-helper" in proc.stdout
+    assert "--remove-helper" in proc.stdout
+    assert "--skip-helper" in proc.stdout
+    assert "--sudoers" not in proc.stdout
     proc = _run(["bash", str(INSTALL_SH), "--boyle-bir-secenek-yok"])
     assert proc.returncode == 2
     assert "Bilinmeyen seçenek" in proc.stderr
+    # Eski NOPASSWD sudoers seçeneği artık kabul edilmez.
+    proc = _run(["bash", str(INSTALL_SH), "--sudoers"])
+    assert proc.returncode == 2
+    # install.sh NOPASSWD kuralı yazmamalı; yalnızca eski kuralı temizler.
+    script = INSTALL_SH.read_text(encoding="utf-8")
+    assert "NOPASSWD:" not in script
+    assert "ALL=(ALL" not in script
+    assert "90-abrek-optimizer" in script
+    assert "privhelper" in script
 
 
 def test_check_missing_machine_readable():
@@ -99,13 +129,15 @@ def test_check_missing_machine_readable():
     assert proc.returncode == 0, proc.stderr
     lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
     keys = [ln.split()[0] for ln in lines]
-    for required in ("pm", "distro", "python", "venv"):
+    for required in ("pm", "distro", "python", "venv", "helper"):
         assert required in keys
     for line in lines:
         parts = line.split()
         if parts[0] == "missing":
             assert len(parts) == 3
             assert parts[1] in {"core", "qt", "gaming"}
+        if parts[0] == "helper":
+            assert len(parts) == 2 and parts[1] in {"0", "1"}
     # Python her ortamda bulunmalı (testler python ile çalışıyor)
     assert any(ln == "python 1" for ln in lines)
     assert any(ln == "venv 1" for ln in lines)
@@ -161,6 +193,7 @@ def test_parse_check_output():
             "distro CachyOS Linux",
             "python 1",
             "venv 0",
+            "helper 1",
             "missing core python-pip",
             "missing qt libxcb-cursor0",
             "missing qt xcb-util-cursor",
@@ -174,11 +207,14 @@ def test_parse_check_output():
     assert env.distro == "CachyOS Linux"
     assert env.python_ok is True
     assert env.venv_ok is False
+    assert env.helper_ok is True
     assert env.missing == {
         "core": ["python-pip"],
         "qt": ["libxcb-cursor0", "xcb-util-cursor"],
         "gaming": ["gamemode"],
     }
+    # helper satırı yoksa güvenli varsayılan: kurulu değil
+    assert mod.parse_check_output("pm pacman\npython 1\nvenv 1\n").helper_ok is False
 
 
 def test_missing_selection_and_system_phase_logic():
@@ -188,30 +224,56 @@ def test_missing_selection_and_system_phase_logic():
         pm="apt-get",
         python_ok=True,
         venv_ok=True,
+        helper_ok=True,
         missing={"core": ["python3-pip"], "qt": ["libxcb-cursor0"], "gaming": ["gamemode"]},
     )
     assert mod.missing_for_selection(env, gaming=False) == ["python3-pip", "libxcb-cursor0"]
     assert mod.missing_for_selection(env, gaming=True) == ["python3-pip", "libxcb-cursor0", "gamemode"]
-    assert mod.system_phase_needed(env, gaming=False, sudoers=False) is True
-    assert mod.system_phase_needed(env, gaming=True, sudoers=True) is True
-    # Eksik yoksa ve sudoers istenmediyse sistem aşaması gerekmez
-    clean = mod.EnvInfo(loaded=True, pm="pacman", missing={"core": [], "qt": [], "gaming": ["irqbalance"]})
-    assert mod.system_phase_needed(clean, gaming=False, sudoers=False) is False
-    assert mod.system_phase_needed(clean, gaming=True, sudoers=False) is True
-    assert mod.system_phase_needed(clean, gaming=False, sudoers=True) is True
-    assert mod.system_phase_needed(clean, gaming=False, sudoers=False) is False
+    assert mod.system_phase_needed(env, gaming=False, helper=False) is True
+    assert mod.system_phase_needed(env, gaming=True, helper=True) is True
+    # Eksik yok, yardımcı kurulu ve istenmiyor → sistem aşaması gerekmez
+    clean = mod.EnvInfo(
+        loaded=True, pm="pacman", helper_ok=True,
+        missing={"core": [], "qt": [], "gaming": ["irqbalance"]},
+    )
+    assert mod.system_phase_needed(clean, gaming=False, helper=False) is False
+    assert mod.system_phase_needed(clean, gaming=True, helper=False) is True
+    assert mod.system_phase_needed(clean, gaming=False, helper=True) is False
+    # Yardımcı eksikse ve isteniyorsa paketler kurulu olsa bile sistem aşaması gerekir
+    no_helper = mod.EnvInfo(
+        loaded=True, pm="pacman", helper_ok=False,
+        missing={"core": [], "qt": [], "gaming": []},
+    )
+    assert mod.system_phase_needed(no_helper, gaming=False, helper=True) is True
+    assert mod.system_phase_needed(no_helper, gaming=False, helper=False) is False
     # Paket yöneticisi yoksa ya da ortam bilinmiyorsa
-    nopm = mod.EnvInfo(loaded=True, pm="")
-    assert mod.system_phase_needed(nopm, gaming=True, sudoers=False) is False
-    assert mod.system_phase_needed(mod.EnvInfo(loaded=False), gaming=False, sudoers=False) is True
+    nopm = mod.EnvInfo(loaded=True, pm="", helper_ok=True)
+    assert mod.system_phase_needed(nopm, gaming=True, helper=False) is False
+    assert mod.system_phase_needed(mod.EnvInfo(loaded=False), gaming=False, helper=False) is True
+    assert mod.system_phase_needed(mod.EnvInfo(loaded=True, error="x"), gaming=False, helper=False) is True
 
 
 def test_build_system_args():
     mod = _load_installer()
-    assert mod.build_system_args(False, False) == ["--system-only", "--yes"]
-    assert mod.build_system_args(True, False) == ["--system-only", "--yes", "--gaming-tools"]
-    assert mod.build_system_args(False, True) == ["--system-only", "--yes", "--sudoers"]
-    assert mod.build_system_args(True, True) == ["--system-only", "--yes", "--gaming-tools", "--sudoers"]
+    assert mod.build_system_args(False, False) == ["--system-only", "--yes", "--skip-helper"]
+    assert mod.build_system_args(True, False) == ["--system-only", "--yes", "--gaming-tools", "--skip-helper"]
+    assert mod.build_system_args(False, True) == ["--system-only", "--yes"]
+    assert mod.build_system_args(True, True) == ["--system-only", "--yes", "--gaming-tools"]
+    joined = " ".join(mod.build_system_args(True, True))
+    assert "--sudoers" not in joined and "NOPASSWD" not in joined
+
+
+def test_helper_trusted_rejects_symlink_and_non_root(tmp_path):
+    mod = _load_installer()
+    helper = tmp_path / "privhelper.py"
+    helper.write_text("#!/usr/bin/python3\n", encoding="utf-8")
+    helper.chmod(0o755)
+    # Geçici dizin kullanıcıya ait (root değil) → güvenilmez
+    assert mod.helper_trusted(helper) is False
+    link = tmp_path / "link.py"
+    link.symlink_to(helper)
+    assert mod.helper_trusted(link) is False
+    assert mod.helper_trusted(tmp_path / "missing.py") is False
 
 
 # ---------------------------------------------------------------------------
@@ -231,8 +293,13 @@ def _prepare_fake_env(tmp_path: Path, monkeypatch, name: str):
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    fake_helper = tmp_path / "usr-lib" / "abrek-optimizer" / "privhelper.py"
+    monkeypatch.setenv("FAKE_HELPER_PATH", str(fake_helper))
     mod = _load_installer(proj / "installer.py", name)
-    monkeypatch.setattr(mod, "SUDOERS_FILE", tmp_path / "etc" / "90-abrek-optimizer")
+    monkeypatch.setattr(mod, "HELPER_PATH", fake_helper)
+    monkeypatch.setattr(mod, "LEGACY_SUDOERS_FILE", tmp_path / "etc" / "90-abrek-optimizer")
+    # Test ortamında gerçek sudo çağrısı yapmadan root akışını doğrula.
+    monkeypatch.setattr(mod.os, "geteuid", lambda: 0)
     assert fake == mod.INSTALL_SCRIPT
     return mod, proj, home
 
@@ -264,17 +331,22 @@ def test_installer_gui_full_install_and_uninstall_flow(qtbot, tmp_path, monkeypa
     assert env.pm == "pacman"
     assert env.distro == "TestLinux"
     assert win.env_chip.text() == "TestLinux · pacman"
-    assert "zaten kurulu" in win.sys_info.text()
+    assert "Sistem paketleri kurulu" in win.sys_info.text()
     assert win.install_btn.isEnabled()
     assert not win.uninstall_btn.isEnabled()
+
+    assert env.helper_ok is False
+    assert "ayrıcalıklı yardımcı kurulacak" in win.sys_info.text()
+    assert win.helper_chk.isChecked()
+    assert "NOPASSWD sudoers yazılmaz" in win.helper_info.text()
 
     # Sistem paketleri kutusu alt seçenekleri yönetir
     win.sys_chk.setChecked(False)
     assert not win.gaming_chk.isEnabled()
-    assert not win.sudoers_chk.isEnabled()
+    assert not win.helper_chk.isEnabled()
     win.sys_chk.setChecked(True)
     assert win.gaming_chk.isEnabled()
-    assert win.sudoers_chk.isEnabled()
+    assert win.helper_chk.isEnabled()
 
     # --- Kurulum ---
     win._start_install()
@@ -283,15 +355,21 @@ def test_installer_gui_full_install_and_uninstall_flow(qtbot, tmp_path, monkeypa
         timeout=20000,
     )
     assert win.progress.value() == 3
-    assert win.step_system.state_lbl.text() == "Eksik yok"
+    assert win.step_system.state_lbl.text() == "Tamamlandı"
     assert win.step_app.state_lbl.text() == "Tamamlandı"
     assert win.step_verify.state_lbl.text() == "Tamamlandı"
     assert win.status_lbl.text() == "Kurulum tamamlandı ✓"
     assert win.install_btn.text() == "Yeniden Kur / Onar"
     assert win.launch_btn.isEnabled()
     assert win.uninstall_btn.isEnabled()
-    assert "[Fake] kullanici kurulumu basliyor" in win.log.toPlainText()
+    log_text = win.log.toPlainText()
+    assert "[Fake] sistem: --system-only --yes" in log_text
+    assert "--sudoers" not in log_text
+    assert "[Fake] kullanici kurulumu basliyor" in log_text
     assert any(kind == "info" for kind, *_ in messages)
+    fake_helper = tmp_path / "usr-lib" / "abrek-optimizer" / "privhelper.py"
+    assert fake_helper.exists()
+    assert win.env.helper_ok is True
     log_file = tmp_path / "state" / "abrek-optimizer" / "install.log"
     assert log_file.exists()
     saved = log_file.read_text(encoding="utf-8")
@@ -306,7 +384,7 @@ def test_installer_gui_full_install_and_uninstall_flow(qtbot, tmp_path, monkeypa
         timeout=20000,
     )
     assert win.progress.value() == 3
-    assert win.step_system.state_lbl.text() == "Gerek yok"
+    assert win.step_system.state_lbl.text() == "Tamamlandı"
     assert win.step_app.state_lbl.text() == "Tamamlandı"
     assert win.step_verify.state_lbl.text() == "Tamamlandı"
     assert win.status_lbl.text() == "Kaldırma tamamlandı."
@@ -314,6 +392,7 @@ def test_installer_gui_full_install_and_uninstall_flow(qtbot, tmp_path, monkeypa
     assert not win.launch_btn.isEnabled()
     assert not win.uninstall_btn.isEnabled()
     assert not (proj / ".venv").exists()
+    assert not fake_helper.exists()
     assert any(kind == "info" for kind, *_ in messages)
 
 
@@ -332,7 +411,7 @@ def test_installer_gui_failure_flow(qtbot, tmp_path, monkeypatch):
         lambda: not win._busy and win._env_proc is None and any(k == "crit" for k, *_ in messages),
         timeout=20000,
     )
-    assert win.step_system.state_lbl.text() == "Eksik yok"
+    assert win.step_system.state_lbl.text() == "Tamamlandı"
     assert win.step_app.state_lbl.text() == "Hata"
     assert win.step_verify.state_lbl.text() == "Bekliyor"
     assert "tamamlanamadı" in win.status_lbl.text()

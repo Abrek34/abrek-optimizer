@@ -24,25 +24,29 @@ class Profile:
     x3d_mode: str = ""
     bbr: bool = False
 
-    def commands(self) -> list[list[str]]:
-        cmds: list[list[str]] = []
+    def commands_labeled(self) -> list[tuple[str, list[str]]]:
+        """(etiket, komut) çiftleri — plan yürütücüsünde adım adı olarak kullanılır."""
+        out: list[tuple[str, list[str]]] = []
         if self.governor:
-            cmds.append(go.cmd_set_governor(self.governor))
+            out.append(("CPU governor", go.cmd_set_governor(self.governor)))
         if self.epp:
-            cmds.append(go.cmd_set_epp(self.epp))
+            out.append(("AMD EPP", go.cmd_set_epp(self.epp)))
         if self.power_profile:
-            cmds.append(go.cmd_power_profile(self.power_profile))
+            out.append(("Güç profili (PPD)", go.cmd_power_profile(self.power_profile)))
         if self.swappiness is not None:
-            cmds.append(go.cmd_set_swappiness(self.swappiness, persist=True))
+            out.append(("Swappiness", go.cmd_set_swappiness(self.swappiness, persist=True)))
         if self.thp:
-            cmds.append(go.cmd_set_thp(self.thp))
+            out.append(("Transparent Hugepage", go.cmd_set_thp(self.thp)))
         if self.amd_gpu_level:
-            cmds.append(go.cmd_amd_gpu_perf_level(self.amd_gpu_level))
+            out.append(("AMD GPU performans seviyesi", go.cmd_amd_gpu_perf_level(self.amd_gpu_level)))
         if self.x3d_mode:
-            cmds.append(go.cmd_amd_x3d_mode(self.x3d_mode))
+            out.append(("AMD 3D V-Cache", go.cmd_amd_x3d_mode(self.x3d_mode)))
         if self.bbr:
-            cmds.append(go.cmd_enable_bbr(persist=True))
-        return cmds
+            out.append(("TCP BBR + fq qdisc", go.cmd_enable_bbr(persist=True)))
+        return out
+
+    def commands(self) -> list[list[str]]:
+        return [cmd for _label, cmd in self.commands_labeled()]
 
 
 def capture_from_status(st: go.Status) -> dict:
@@ -52,7 +56,7 @@ def capture_from_status(st: go.Status) -> dict:
         "power_profile": st.power_profile,
         "swappiness": st.swappiness,
         "thp": st.thp,
-        "amd_gpu_level": "",       # mevcut GPU seviyesi okunmadığı için atlanır
+        "amd_gpu_level": getattr(st, "amd_gpu_level", ""),
         "x3d_mode": st.amd_x3d_mode,
         "bbr": st.tcp_cc in ("bbr", "bbr3"),
     }

@@ -43,6 +43,8 @@ class CleanTarget:
     description: str = ""
     # needs_root=True iken find-delete yerine çalıştırılacak özel komut (örn. journalctl vacuum).
     root_command: list[str] | None = None
+    # pkexec yardımcısı için yapılandırılmış işlem (varsa terminal komutuna tercih edilir).
+    root_op: dict | None = None
 
     def size(self) -> int:
         total = 0
@@ -149,6 +151,7 @@ def default_targets() -> list[CleanTarget]:
                           "-not", "-path", "/tmp/.X11-unix/*",
                           "-not", "-path", "/tmp/.ICE-unix/*",
                           "-delete"],
+            root_op={"op": "clean_tmp"},
         ),
         CleanTarget(
             "Sistem logları (journalctl)",
@@ -156,6 +159,7 @@ def default_targets() -> list[CleanTarget]:
             needs_root=True,
             description="Sistem günlükleri. journalctl --vacuum kullanır.",
             root_command=["sudo", "journalctl", "--vacuum-time=7d"],
+            root_op={"op": "journal_vacuum", "days": 7},
         ),
         CleanTarget(
             "Paket yöneticisi önbelleği",
@@ -167,6 +171,15 @@ def default_targets() -> list[CleanTarget]:
             ],
             needs_root=True,
             description="Paket yöneticisinin indirme önbelleği.",
+            root_op={
+                "op": "clean_dir",
+                "paths": [
+                    "/var/cache/pacman/pkg",
+                    "/var/cache/apt/archives",
+                    "/var/cache/dnf",
+                    "/var/cache/zypp",
+                ],
+            },
         ),
         # --- Oyun cache hedefleri ---
         CleanTarget(

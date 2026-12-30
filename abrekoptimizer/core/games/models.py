@@ -26,6 +26,7 @@ class LaunchConfig:
     wrappers: tuple[str, ...] = ()
     game_args: tuple[str, ...] = ()
     gamescope_args: tuple[str, ...] = ("-f",)
+    abrek_wrap: bool = False  # abrek-optimizer --game <appid> sarmalayıcısı
 
 
 @dataclass(frozen=True)
@@ -75,7 +76,7 @@ class GameProfile:
         """Önerilen birincil başlatma seçenekleri (LaunchConfig'ten üretilir)."""
         from .launch import build_launch_options
 
-        return build_launch_options(self.launch)
+        return build_launch_options(self.launch, appid=self.steam_appid)
 
     @property
     def mode_label(self) -> str:

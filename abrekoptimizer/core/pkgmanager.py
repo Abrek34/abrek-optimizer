@@ -7,6 +7,8 @@ import subprocess
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from .privops import Command
+
 
 @dataclass
 class Package:
@@ -109,7 +111,11 @@ class Pacman(PackageManager):
             flags += "ns"
         if cascade:
             flags += "c"
-        return ["sudo", "pacman", "-" + flags, "--noconfirm", *validate_pkg_names(names)]
+        pkgs = validate_pkg_names(names)
+        return Command(
+            ["sudo", "pacman", "-" + flags, "--noconfirm", *pkgs],
+            ops=[{"op": "pkg_remove", "packages": pkgs, "purge": bool(purge), "cascade": bool(cascade)}],
+        )
 
     def why_depends_command(self, name):
         return ["pactree", "-r", validate_pkg_names([name])[0]]
@@ -134,11 +140,14 @@ class Pacman(PackageManager):
         )
         names = [n for n in res.stdout.split() if n]
         if not names:
-            return ["true"]
-        return ["sudo", "pacman", "-Rns", "--noconfirm", *names]
+            return Command(["true"])
+        return Command(
+            ["sudo", "pacman", "-Rns", "--noconfirm", *names],
+            ops=[{"op": "pkg_autoremove"}],
+        )
 
     def clean_cache_command(self):
-        return ["sudo", "pacman", "-Sc", "--noconfirm"]
+        return Command(["sudo", "pacman", "-Sc", "--noconfirm"], ops=[{"op": "pkg_clean_cache"}])
 
 
 class Apt(PackageManager):
@@ -160,22 +169,26 @@ class Apt(PackageManager):
     def remove_command(self, names, purge=True, cascade=False):
         action = "purge" if purge else "remove"
         names = validate_pkg_names(names)
+        ops = [{"op": "pkg_remove", "packages": names, "purge": bool(purge), "cascade": bool(cascade)}]
         cmd = ["sudo", "apt-get", action, "-y", *names]
         if cascade:
             # sh -c yerine: paket adları argv olarak kalır, zincir shell'e verilmez.
-            return ["sudo", "sh", "-c",
-                    'exec "$0" "$@" && sudo apt-get autoremove --purge -y',
-                    "apt-get", action, "-y", *names]
-        return cmd
+            return Command(
+                ["sudo", "sh", "-c",
+                 'exec "$0" "$@" && sudo apt-get autoremove --purge -y',
+                 "apt-get", action, "-y", *names],
+                ops=ops,
+            )
+        return Command(cmd, ops=ops)
 
     def why_depends_command(self, name):
         return ["apt-cache", "rdepends", "--installed", validate_pkg_names([name])[0]]
 
     def autoremove_command(self):
-        return ["sudo", "apt-get", "autoremove", "--purge", "-y"]
+        return Command(["sudo", "apt-get", "autoremove", "--purge", "-y"], ops=[{"op": "pkg_autoremove"}])
 
     def clean_cache_command(self):
-        return ["sudo", "apt-get", "clean"]
+        return Command(["sudo", "apt-get", "clean"], ops=[{"op": "pkg_clean_cache"}])
 
 
 class Dnf(PackageManager):
@@ -197,16 +210,20 @@ class Dnf(PackageManager):
     def remove_command(self, names, purge=True, cascade=False):
         # dnf zaten cascade yapar; cascade=False istense bile teknik olarak engellenir,
         # bu y\u00fczden sadece autoremove ekleyip kald\u0131rm\u0131yoruz.
-        return ["sudo", "dnf", "remove", "-y", *validate_pkg_names(names)]
+        pkgs = validate_pkg_names(names)
+        return Command(
+            ["sudo", "dnf", "remove", "-y", *pkgs],
+            ops=[{"op": "pkg_remove", "packages": pkgs, "purge": bool(purge), "cascade": bool(cascade)}],
+        )
 
     def why_depends_command(self, name):
         return ["dnf", "repoquery", "--installed", "--whatrequires", name]
 
     def autoremove_command(self):
-        return ["sudo", "dnf", "autoremove", "-y"]
+        return Command(["sudo", "dnf", "autoremove", "-y"], ops=[{"op": "pkg_autoremove"}])
 
     def clean_cache_command(self):
-        return ["sudo", "dnf", "clean", "all"]
+        return Command(["sudo", "dnf", "clean", "all"], ops=[{"op": "pkg_clean_cache"}])
 
 
 class Zypper(PackageManager):
@@ -227,14 +244,21 @@ class Zypper(PackageManager):
 
     def remove_command(self, names, purge=True, cascade=False):
         # zypper'da cascade ayr\u0131 bir seyrek senaryo; --clean-deps zaten yetimleri al\u0131r.
-        return ["sudo", "zypper", "--non-interactive", "remove", "--clean-deps", *validate_pkg_names(names)]
+        pkgs = validate_pkg_names(names)
+        return Command(
+            ["sudo", "zypper", "--non-interactive", "remove", "--clean-deps", *pkgs],
+            ops=[{"op": "pkg_remove", "packages": pkgs, "purge": bool(purge), "cascade": bool(cascade)}],
+        )
 
     def why_depends_command(self, name):
         return ["zypper", "search", "--requires-pkg", name]
 
     def autoremove_command(self):
         # awk/xargs pipe yerine zypper'ın kendi zarfı; kullanıcı onayı UI'da.
-        return ["sudo", "zypper", "--non-interactive", "remove", "--clean-deps", "--auto-orphans"]
+        return Command(
+            ["sudo", "zypper", "--non-interactive", "remove", "--clean-deps", "--auto-orphans"],
+            ops=[{"op": "pkg_autoremove"}],
+        )
 
     def clean_cache_command(self):
-        return ["sudo", "zypper", "clean", "-a"]
+        return Command(["sudo", "zypper", "clean", "-a"], ops=[{"op": "pkg_clean_cache"}])

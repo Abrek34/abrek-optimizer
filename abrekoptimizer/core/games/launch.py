@@ -34,14 +34,23 @@ KNOWN_WRAPPERS = frozenset(WRAPPER_ORDER)
 _FORBIDDEN = ("\n", "\r", "\x00")
 
 
+_SAFE_VALUE_RE = re.compile(r"^[A-Za-z0-9_@%+=:,./-]+$")
+
+
 def _quote_value(value: str) -> str:
     """Steam launch options içinde boşluk/özel karakter içeren değeri tırnaklar."""
     if value == "":
         return '""'
-    if re.search(r"[\s\"'\\$`]", value):
-        escaped = value.replace("\\", "\\\\").replace('"', '\\"')
-        return f'"{escaped}"'
-    return value
+    if _SAFE_VALUE_RE.fullmatch(value):
+        return value
+    # Çift tırnak içinde de anlam taşıyan $, `, \, " kaçırılır; ; | & vb. tırnak içinde korunur.
+    escaped = (
+        value.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("$", "\\$")
+        .replace("`", "\\`")
+    )
+    return f'"{escaped}"'
 
 
 def _check_env(key: str, value: str) -> None:
@@ -51,8 +60,17 @@ def _check_env(key: str, value: str) -> None:
         raise ValueError(f"geçersiz ortam değişkeni değeri: {value!r}")
 
 
-def build_launch_options(cfg: LaunchConfig) -> str:
-    """LaunchConfig'i Steam launch options metnine çevirir."""
+def build_launch_options(cfg: LaunchConfig, *, appid: int | None = None) -> str:
+    """LaunchConfig'i Steam launch options metnine çevirir.
+
+    ``cfg.abrek_wrap`` açıksa sarmalayıcıların en dışına ``abrek-optimizer --game
+    <appid>`` eklenir (oyun açılırken profil/tweak uygulanır, çıkışta geri alınır).
+    """
+    wrapper_parts: list[str] = []
+    if cfg.abrek_wrap:
+        if appid is None or int(appid) <= 0:
+            raise ValueError("Abrek sarmalayıcısı için pozitif Steam AppID gerekli")
+        wrapper_parts.extend(["abrek-optimizer", "--game", str(int(appid))])
     env_parts: list[str] = []
     for key, value in cfg.env:
         _check_env(key, value)
@@ -63,7 +81,6 @@ def build_launch_options(cfg: LaunchConfig) -> str:
     if unknown:
         raise ValueError(f"bilinmeyen sarmalayıcı: {', '.join(sorted(unknown))}")
 
-    wrapper_parts: list[str] = []
     for w in WRAPPER_ORDER:
         if w not in wrappers:
             continue
@@ -142,6 +159,17 @@ def validate_launch(text: str) -> list[str]:
         tok = prefix_tokens[i]
         if "=" in tok and ENV_KEY_RE.fullmatch(tok.split("=", 1)[0]):
             i += 1
+            continue
+        if tok == "abrek-optimizer":
+            if (
+                i + 2 >= len(prefix_tokens)
+                or prefix_tokens[i + 1] != "--game"
+                or not prefix_tokens[i + 2].isdigit()
+                or int(prefix_tokens[i + 2]) <= 0
+            ):
+                issues.append("abrek-optimizer sarmalayıcısı 'abrek-optimizer --game <appid>' biçiminde olmalı.")
+                break
+            i += 3
             continue
         if tok in KNOWN_WRAPPERS:
             if tok == "gamescope":
