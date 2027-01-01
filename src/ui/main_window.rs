@@ -712,6 +712,13 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_update();
         self.oyunmodu_panels.poll(&mut self.status_msg);
+        if ctx.input(|i| i.viewport().close_requested()) && self.oyunmodu_panels.blocks_close() {
+            // Root işlemi veya sarmalanmış komut sürerken kapatmayı ertele:
+            // önce çalışan işlem durdurulur ve geri alma tamamlanır.
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.oyunmodu_panels
+                .request_stop_for_close(&mut self.status_msg);
+        }
 
         if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::K)) {
             self.show_search = !self.show_search;
@@ -991,6 +998,9 @@ impl eframe::App for App {
                     }
                 });
         }
+
+        self.oyunmodu_panels
+            .show_file_dialog(ctx, &mut self.status_msg);
 
         if self.tab == Tab::Performance || self.tab == Tab::Overview {
             ctx.request_repaint_after(std::time::Duration::from_secs(2));

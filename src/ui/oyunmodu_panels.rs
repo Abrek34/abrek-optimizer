@@ -13,6 +13,7 @@
 //! arka plan iş parçacıklarında çalışır; sonuçlar `poll` ile toplanır.
 
 use eframe::egui;
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -28,8 +29,10 @@ use crate::oyunmodu::discover::SystemRoots;
 use crate::oyunmodu::irqroute::{self, IrqPlan, IrqSelection};
 use crate::oyunmodu::isolate::{self, CpuChoice, IsolationPlan};
 use crate::oyunmodu::monitor::{self, Monitor, MonitorReport};
+use crate::oyunmodu::procrun::{self, CaptureOutcome};
 use crate::oyunmodu::session::{self, Session, SessionStatus};
 use crate::oyunmodu::topology;
+use crate::ui::file_dialog::{DialogResult, FileDialog};
 use crate::ui::theme;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -37,6 +40,18 @@ enum IrqMode {
     Gpu,
     Explicit,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DialogTarget {
+    None,
+    AddLog,
+    AnalyzeLog,
+    ExportBenchReport,
+    ExportMonitorReport,
+}
+
+const MAX_LOG_LINES: usize = 1000;
+const MAX_LOG_LINE_CHARS: usize = 4096;
 
 enum BenchMsg {
     RoundStarted(Result<Box<RoundMeta>, String>),
@@ -50,11 +65,38 @@ enum MonitorMsg {
         samples: usize,
         elapsed_s: f64,
     },
+    Output(String),
     Done {
         report: Box<MonitorReport>,
         archive: bool,
         cancelled: bool,
     },
+    Failed(String),
+}
+
+enum IsoMsg {
+    Output(String),
+    Done(Result<CaptureOutcome, String>),
+}
+
+enum IrqMsg {
+    Started {
+        session_id: String,
+        applied_lines: usize,
+    },
+    Restoring {
+        session_id: String,
+    },
+    Output(String),
+    Done {
+        session_id: String,
+        applied_lines: usize,
+        command_exit_code: Option<i32>,
+        cancelled: bool,
+        restored: Option<Result<(), String>>,
+        command_error: Option<String>,
+    },
+    Failed(String),
 }
 
 pub struct OyunmoduPanels {
@@ -91,6 +133,7 @@ pub struct OyunmoduPanels {
     report_json: bool,
     report_output: String,
     report_msg: String,
+    report_file_msg: String,
 
     // 2. aşama — oturumlar
     sessions_loaded: bool,
@@ -98,12 +141,16 @@ pub struct OyunmoduPanels {
     selected_session: String,
     session_confirm: bool,
     session_msg: String,
+    session_rx: Option<mpsc::Receiver<Result<session::RestoreResult, String>>>,
 
     // 4. aşama — gözlem
     mon_interval_ms: String,
     mon_duration_s: String,
     mon_label: String,
     mon_archive: bool,
+    mon_command: String,
+    mon_command_active: bool,
+    mon_command_log: VecDeque<String>,
     mon_rx: Option<mpsc::Receiver<MonitorMsg>>,
     mon_cancel: Option<Arc<AtomicBool>>,
     mon_progress: Option<(usize, f64)>,
@@ -111,25 +158,38 @@ pub struct OyunmoduPanels {
     mon_output: String,
     mon_json: bool,
     mon_msg: String,
+    mon_file_msg: String,
 
     // 5. aşama — CPU izolasyonu
     iso_cpular: String,
     iso_command: String,
     iso_plan: Option<IsolationPlan>,
-    iso_rx: Option<mpsc::Receiver<Result<i32, String>>>,
-    iso_running: bool,
+    iso_rx: Option<mpsc::Receiver<IsoMsg>>,
+    iso_cancel: Option<Arc<AtomicBool>>,
     iso_msg: String,
     iso_output: String,
+    iso_log: VecDeque<String>,
 
     // 6. aşama — IRQ yönlendirme
     irq_target: String,
     irq_mode: IrqMode,
     irq_irqs: String,
     irq_allow_shared: bool,
+    irq_command: String,
     irq_plan: Option<IrqPlan>,
     irq_confirm: bool,
     irq_msg: String,
     irq_output: String,
+    irq_rx: Option<mpsc::Receiver<IrqMsg>>,
+    irq_cancel: Option<Arc<AtomicBool>>,
+    irq_applying: bool,
+    irq_command_running: bool,
+    irq_restoring: bool,
+    irq_log: VecDeque<String>,
+
+    // dosya seçici / dışa aktarma
+    file_dialog: FileDialog,
+    dialog_target: DialogTarget,
 }
 
 impl Default for OyunmoduPanels {
@@ -173,15 +233,20 @@ impl OyunmoduPanels {
             report_json: false,
             report_output: String::new(),
             report_msg: String::new(),
+            report_file_msg: String::new(),
             sessions_loaded: false,
             sessions: Vec::new(),
             selected_session: String::new(),
             session_confirm: false,
             session_msg: String::new(),
+            session_rx: None,
             mon_interval_ms: monitor::DEFAULT_INTERVAL_MS.to_string(),
             mon_duration_s: format!("{:.0}", monitor::DEFAULT_DURATION_S),
             mon_label: String::new(),
             mon_archive: true,
+            mon_command: String::new(),
+            mon_command_active: false,
+            mon_command_log: VecDeque::new(),
             mon_rx: None,
             mon_cancel: None,
             mon_progress: None,
@@ -189,34 +254,147 @@ impl OyunmoduPanels {
             mon_output: String::new(),
             mon_json: false,
             mon_msg: String::new(),
+            mon_file_msg: String::new(),
             iso_cpular: String::new(),
             iso_command: String::new(),
             iso_plan: None,
             iso_rx: None,
-            iso_running: false,
+            iso_cancel: None,
             iso_msg: String::new(),
             iso_output: String::new(),
+            iso_log: VecDeque::new(),
             irq_target: String::new(),
             irq_mode: IrqMode::Gpu,
             irq_irqs: String::new(),
             irq_allow_shared: false,
+            irq_command: String::new(),
             irq_plan: None,
             irq_confirm: false,
             irq_msg: String::new(),
             irq_output: String::new(),
+            irq_rx: None,
+            irq_cancel: None,
+            irq_applying: false,
+            irq_command_running: false,
+            irq_restoring: false,
+            irq_log: VecDeque::new(),
+            file_dialog: FileDialog::default(),
+            dialog_target: DialogTarget::None,
         }
     }
 
     /// Arka plan işi sürüyorsa arayüzün daha sık yeniden çizilmesini sağlar.
     pub fn is_busy(&self) -> bool {
-        self.bench_rx.is_some() || self.mon_rx.is_some() || self.iso_rx.is_some()
+        self.bench_rx.is_some()
+            || self.mon_rx.is_some()
+            || self.iso_rx.is_some()
+            || self.session_rx.is_some()
+            || self.irq_rx.is_some()
+    }
+
+    /// Kapatma isteği sırasında beklenmesi gereken işlem/çocuk süreç var mı.
+    ///
+    /// Root işlemleri (`pkexec`), izole komut, komut sarmalı gözlem ve IRQ
+    /// sarmalı komut sürerken pencere kapatılırsa geri alma yarıda kalabilir;
+    /// bu yüzden kapatma, işlem güvenle bitene kadar ertelenir.
+    pub fn blocks_close(&self) -> bool {
+        self.session_rx.is_some()
+            || self.irq_rx.is_some()
+            || self.iso_rx.is_some()
+            || (self.mon_rx.is_some() && self.mon_command_active)
+    }
+
+    /// Kapatma ertelendiğinde çalışan işlemlere durma isteği gönderir.
+    pub fn request_stop_for_close(&mut self, status: &mut String) {
+        let mut asked = false;
+        if let Some(cancel) = &self.iso_cancel {
+            if !cancel.load(Ordering::SeqCst) {
+                cancel.store(true, Ordering::SeqCst);
+                self.iso_msg = format!("{}...", i18n::tr("Durduruluyor"));
+                asked = true;
+            }
+        }
+        if let Some(cancel) = &self.mon_cancel {
+            if self.mon_command_active && !cancel.load(Ordering::SeqCst) {
+                cancel.store(true, Ordering::SeqCst);
+                self.mon_msg = format!("{}...", i18n::tr("Durduruluyor"));
+                asked = true;
+            }
+        }
+        if let Some(cancel) = &self.irq_cancel {
+            // Komut sarmalı varsa root uygulama/onay aşamasında bile iptal
+            // isteği işaretlenir; komut başlatılmaz, uygulama tamamlanınca
+            // otomatik geri alınır.
+            if !cancel.load(Ordering::SeqCst) {
+                cancel.store(true, Ordering::SeqCst);
+                self.irq_msg = format!("{}...", i18n::tr("Durduruluyor"));
+                asked = true;
+            }
+        }
+        *status = if asked {
+            i18n::tr(
+                "Arka plan işlemi durduruluyor; geri alma tamamlanınca pencereyi kapatabilirsiniz.",
+            )
+            .to_string()
+        } else {
+            i18n::tr("Arka plan işlemi sürüyor; tamamlanmasını bekleyin.").to_string()
+        };
     }
 
     /// Arka plan iş parçacıklarından gelen sonuçları toplar.
     pub fn poll(&mut self, status: &mut String) {
         self.poll_bench(status);
+        self.poll_session(status);
         self.poll_monitor(status);
         self.poll_isolate(status);
+        self.poll_irq(status);
+    }
+
+    /// Dosya seçici/dışa aktarma penceresini çizer ve sonucu ilgili alana yazar.
+    pub fn show_file_dialog(&mut self, ctx: &egui::Context, status: &mut String) {
+        let res = self.file_dialog.show(ctx);
+        let Some(res) = res else {
+            return;
+        };
+        let target = self.dialog_target;
+        self.dialog_target = DialogTarget::None;
+        match (target, res) {
+            (DialogTarget::AddLog, DialogResult::PickedFile(path)) => {
+                self.add_log_path = path.to_string_lossy().into_owned();
+                self.add_msg.clear();
+            }
+            (DialogTarget::AnalyzeLog, DialogResult::PickedFile(path)) => {
+                self.analyze_path = path.to_string_lossy().into_owned();
+                self.analyze_msg.clear();
+            }
+            (DialogTarget::ExportBenchReport, DialogResult::SavedFile(path)) => {
+                self.report_file_msg =
+                    format!("✓ {}: {}", i18n::tr("Rapor kaydedildi"), path.display());
+                *status = self.report_file_msg.clone();
+            }
+            (DialogTarget::ExportMonitorReport, DialogResult::SavedFile(path)) => {
+                self.mon_file_msg =
+                    format!("✓ {}: {}", i18n::tr("Rapor kaydedildi"), path.display());
+                *status = self.mon_file_msg.clone();
+            }
+            _ => {}
+        }
+    }
+
+    fn pick_csv(&mut self, target: DialogTarget, current: &str) {
+        let start = non_empty(current).map(PathBuf::from);
+        self.dialog_target = target;
+        self.file_dialog.open_csv(start.as_deref());
+    }
+
+    fn open_export_dialog(&mut self, target: DialogTarget, default_name: String, content: String) {
+        self.dialog_target = target;
+        match target {
+            DialogTarget::ExportBenchReport => self.report_file_msg.clear(),
+            DialogTarget::ExportMonitorReport => self.mon_file_msg.clear(),
+            _ => {}
+        }
+        self.file_dialog.open_save(&default_name, content);
     }
 
     // -----------------------------------------------------------------------
@@ -330,6 +508,7 @@ impl OyunmoduPanels {
                 self.report = None;
                 self.report_output.clear();
                 self.report_msg.clear();
+                self.report_file_msg.clear();
                 self.verify_round.clear();
                 self.selected_round = id;
                 self.refresh_rounds_data();
@@ -351,6 +530,7 @@ impl OyunmoduPanels {
                 self.report = None;
                 self.report_output.clear();
                 self.report_msg = i18n::tr("Tur değişti; raporu yeniden oluşturun.").to_string();
+                self.report_file_msg.clear();
                 self.refresh_selected_runs();
             }
             BenchMsg::RunAdded(Err(e)) => {
@@ -358,6 +538,7 @@ impl OyunmoduPanels {
                 *status = self.add_msg.clone();
             }
             BenchMsg::ReportReady(Ok(report)) => {
+                self.report_file_msg.clear();
                 let decision = i18n::tr(report.final_decision.label_tr());
                 self.report_msg = format!("✓ {}: {}", i18n::tr("Rapor hazır"), decision);
                 *status = self.report_msg.clone();
@@ -462,6 +643,7 @@ impl OyunmoduPanels {
             notes: non_empty(&self.nr_notes),
         };
         self.bench_msg.clear();
+        self.report_file_msg.clear();
         self.spawn_bench_job("Tur başlatılıyor...", move || {
             BenchMsg::RoundStarted(
                 bench::start_round(&new)
@@ -487,6 +669,7 @@ impl OyunmoduPanels {
         let phase = self.add_phase;
         let log = PathBuf::from(raw);
         self.add_msg.clear();
+        self.report_file_msg.clear();
         self.spawn_bench_job("Koşu ekleniyor...", move || {
             BenchMsg::RunAdded(
                 bench::add_run(&round_id, phase, &log)
@@ -509,6 +692,7 @@ impl OyunmoduPanels {
             Some(self.verify_round.clone())
         };
         self.report_msg.clear();
+        self.report_file_msg.clear();
         self.spawn_bench_job("Rapor hesaplanıyor...", move || {
             BenchMsg::ReportReady(
                 bench::build_report(&round_id, verify.as_deref())
@@ -813,6 +997,10 @@ impl OyunmoduPanels {
                         .desired_width(420.0)
                         .hint_text("/home/kullanici/mangohud.csv"),
                 );
+                if ui.button(i18n::tr("Gözat...")).clicked() {
+                    let current = self.add_log_path.clone();
+                    self.pick_csv(DialogTarget::AddLog, &current);
+                }
                 if ui
                     .add_enabled(
                         !busy && !self.selected_round.is_empty(),
@@ -913,13 +1101,33 @@ impl OyunmoduPanels {
                     }
                 }
                 let mut json_view = self.report_json;
-                if ui
-                    .checkbox(&mut json_view, i18n::tr("JSON görünümü"))
-                    .changed()
-                {
-                    self.report_json = json_view;
-                    self.render_report_output(&report);
-                }
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .checkbox(&mut json_view, i18n::tr("JSON görünümü"))
+                        .changed()
+                    {
+                        self.report_json = json_view;
+                        self.render_report_output(&report);
+                    }
+                    let can_export = !self.report_output.trim().is_empty();
+                    if ui
+                        .add_enabled(
+                            can_export,
+                            egui::Button::new(i18n::tr("Raporu dışa aktar...")),
+                        )
+                        .clicked()
+                    {
+                        let ext = if self.report_json { "json" } else { "txt" };
+                        let default_name = format!("{}-rapor.{ext}", report.primary.round.round_id);
+                        let content = self.report_output.clone();
+                        self.open_export_dialog(
+                            DialogTarget::ExportBenchReport,
+                            default_name,
+                            content,
+                        );
+                    }
+                });
+                show_msg(ui, &self.report_file_msg);
                 text_output(ui, &self.report_output, 14);
             } else {
                 theme::muted(ui, &i18n::tr("Rapor henüz oluşturulmadı."));
@@ -934,6 +1142,10 @@ impl OyunmoduPanels {
             ui.horizontal(|ui| {
                 ui.label(i18n::tr("MangoHud CSV yolu:"));
                 ui.add(egui::TextEdit::singleline(&mut self.analyze_path).desired_width(320.0));
+                if ui.button(i18n::tr("Gözat...")).clicked() {
+                    let current = self.analyze_path.clone();
+                    self.pick_csv(DialogTarget::AnalyzeLog, &current);
+                }
                 ui.label(i18n::tr("Isınma (s):"));
                 ui.add(egui::TextEdit::singleline(&mut self.analyze_warmup).desired_width(60.0));
                 ui.label(i18n::tr("Log aralığı (ms):"));
@@ -976,29 +1188,84 @@ impl OyunmoduPanels {
     }
 
     fn restore_selected_session(&mut self, status: &mut String) {
+        if self.session_rx.is_some() {
+            return;
+        }
         let sid = self.selected_session.clone();
         if sid.is_empty() {
             self.session_msg = format!("✗ {}", i18n::tr("Önce bir oturum seçin."));
             *status = self.session_msg.clone();
             return;
         }
-        match session::restore_session_with(&sid, priv_runner) {
-            Ok(res) => {
-                self.session_msg = format!(
-                    "✓ Oturum {} geri alındı ({} değişiklik, {} işlem).",
-                    res.session_id, res.restored_changes, res.operations
-                );
-                *status = self.session_msg.clone();
-                history::record("Oyunmodu geri alma", &format!("oturum {sid}"), true);
-            }
-            Err(e) => {
-                self.session_msg = format!("✗ {e}");
-                *status = self.session_msg.clone();
-                history::record("Oyunmodu geri alma", &format!("oturum {sid}"), false);
-            }
+        self.start_session_restore(sid, priv_runner, status);
+    }
+
+    /// Geri almayı arka plan iş parçacığında başlatır; `pkexec` onayı sırasında
+    /// arayüz yanıt vermeye devam eder. Sonuç `poll_session` ile toplanır.
+    fn start_session_restore<F>(&mut self, sid: String, runner: F, status: &mut String)
+    where
+        F: FnOnce(&[serde_json::Value]) -> Result<(), String> + Send + 'static,
+    {
+        if self.session_rx.is_some() {
+            return;
         }
         self.session_confirm = false;
-        self.refresh_sessions();
+        self.session_msg = format!(
+            "{}...",
+            i18n::tr("Geri alma sürüyor (root onayı istenebilir)")
+        );
+        *status = self.session_msg.clone();
+        let (tx, rx) = mpsc::channel();
+        self.session_rx = Some(rx);
+        std::thread::spawn(move || {
+            let res = session::restore_session_with(&sid, runner).map_err(|e| e.to_string());
+            let _ = tx.send(res);
+        });
+    }
+
+    fn poll_session(&mut self, status: &mut String) {
+        let mut done = None;
+        let mut disconnected = false;
+        if let Some(rx) = &self.session_rx {
+            match rx.try_recv() {
+                Ok(res) => done = Some(res),
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => disconnected = true,
+            }
+        }
+        if let Some(res) = done {
+            self.session_rx = None;
+            self.session_confirm = false;
+            match res {
+                Ok(res) => {
+                    self.session_msg = format!(
+                        "✓ Oturum {} geri alındı ({} değişiklik, {} işlem).",
+                        res.session_id, res.restored_changes, res.operations
+                    );
+                    *status = self.session_msg.clone();
+                    history::record(
+                        "Oyunmodu geri alma",
+                        &format!("oturum {}", res.session_id),
+                        true,
+                    );
+                }
+                Err(e) => {
+                    self.session_msg = format!("✗ {e}");
+                    *status = self.session_msg.clone();
+                    history::record(
+                        "Oyunmodu geri alma",
+                        &format!("oturum {}", self.selected_session),
+                        false,
+                    );
+                }
+            }
+            self.refresh_sessions();
+        } else if disconnected && self.session_rx.is_some() {
+            self.session_rx = None;
+            self.session_confirm = false;
+            self.session_msg = "✗ Geri alma iş parçacığı sonuç göndermeden kapandı.".to_string();
+            *status = self.session_msg.clone();
+        }
     }
 
     pub fn ui_sessions(&mut self, ui: &mut egui::Ui, status: &mut String) {
@@ -1007,6 +1274,7 @@ impl OyunmoduPanels {
         }
         let sessions = self.sessions.clone();
         let before = self.selected_session.clone();
+        let busy = self.session_rx.is_some();
         theme::card(ui, |ui| {
             theme::subheading(ui, &i18n::tr("Oturumlar (2. aşama)"));
             theme::muted(
@@ -1016,37 +1284,46 @@ impl OyunmoduPanels {
                 ),
             );
             ui.horizontal(|ui| {
-                if ui.button(i18n::tr("Yenile")).clicked() {
+                if ui
+                    .add_enabled(!busy, egui::Button::new(i18n::tr("Yenile")))
+                    .clicked()
+                {
                     self.session_msg.clear();
                     self.refresh_sessions();
                     *status = i18n::tr("Oturum listesi yenilendi");
+                }
+                if busy {
+                    ui.spinner();
+                    theme::muted(ui, &i18n::tr("Geri alma sürüyor..."));
                 }
             });
             show_msg(ui, &self.session_msg);
             if sessions.is_empty() {
                 theme::muted(ui, &i18n::tr("Kayıtlı oturum yok."));
             } else {
-                for s in &sessions {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.selectable_value(
-                            &mut self.selected_session,
-                            s.session_id.clone(),
-                            &s.session_id,
-                        );
-                        theme::muted(
-                            ui,
-                            &format!(
-                                "{} · {} · {} değişiklik · {}",
-                                i18n::tr(session::effective_state_tr(s)),
-                                s.created_at,
-                                s.changes.len(),
-                                s.pid
-                                    .map(|p| format!("PID {p}"))
-                                    .unwrap_or_else(|| "PID -".to_string())
-                            ),
-                        );
-                    });
-                }
+                ui.add_enabled_ui(!busy, |ui| {
+                    for s in &sessions {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.selectable_value(
+                                &mut self.selected_session,
+                                s.session_id.clone(),
+                                &s.session_id,
+                            );
+                            theme::muted(
+                                ui,
+                                &format!(
+                                    "{} · {} · {} değişiklik · {}",
+                                    i18n::tr(session::effective_state_tr(s)),
+                                    s.created_at,
+                                    s.changes.len(),
+                                    s.pid
+                                        .map(|p| format!("PID {p}"))
+                                        .unwrap_or_else(|| "PID -".to_string())
+                                ),
+                            );
+                        });
+                    }
+                });
             }
         });
         if self.selected_session != before {
@@ -1139,18 +1416,30 @@ impl OyunmoduPanels {
                             ),
                         );
                     }
-                    ui.checkbox(
-                        &mut confirm,
-                        i18n::tr("Geri alma planını okudum; root işlemini onaylıyorum."),
+                    ui.add_enabled(
+                        !busy,
+                        egui::Checkbox::new(
+                            &mut confirm,
+                            i18n::tr("Geri alma planını okudum; root işlemini onaylıyorum."),
+                        ),
                     );
                     if ui
                         .add_enabled(
-                            confirm,
+                            confirm && !busy,
                             egui::Button::new(i18n::tr("Seçili oturumu geri al (root)")),
                         )
                         .clicked()
                     {
                         restore_clicked = true;
+                    }
+                    if busy {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            theme::muted(
+                                ui,
+                                &i18n::tr("Geri alma sürüyor (root onayı istenebilir)..."),
+                            );
+                        });
                     }
                 }
                 SessionStatus::Restored => {
@@ -1191,23 +1480,42 @@ impl OyunmoduPanels {
                 return;
             }
         };
-        let duration_s = match self.mon_duration_s.trim().parse::<f64>() {
-            Ok(v) => v,
-            Err(_) => {
-                self.mon_msg = format!(
-                    "✗ {} '{}'",
-                    i18n::tr("Gözlem süresi sayı değil:"),
-                    self.mon_duration_s.trim()
-                );
+        let command = match isolate::split_command_line(&self.mon_command) {
+            Ok(v) if v.is_empty() => None,
+            Ok(v) => Some(v),
+            Err(e) => {
+                self.mon_msg = format!("✗ {e}");
                 *status = self.mon_msg.clone();
                 return;
             }
         };
-        if let Err(e) = monitor::validate_schedule(duration_s, interval_ms) {
-            self.mon_msg = format!("✗ {e}");
-            *status = self.mon_msg.clone();
-            return;
-        }
+        let duration_s = if command.is_some() {
+            if let Err(e) = monitor::validate_interval_ms(interval_ms) {
+                self.mon_msg = format!("✗ {e}");
+                *status = self.mon_msg.clone();
+                return;
+            }
+            None
+        } else {
+            let duration_s = match self.mon_duration_s.trim().parse::<f64>() {
+                Ok(v) => v,
+                Err(_) => {
+                    self.mon_msg = format!(
+                        "✗ {} '{}'",
+                        i18n::tr("Gözlem süresi sayı değil:"),
+                        self.mon_duration_s.trim()
+                    );
+                    *status = self.mon_msg.clone();
+                    return;
+                }
+            };
+            if let Err(e) = monitor::validate_schedule(duration_s, interval_ms) {
+                self.mon_msg = format!("✗ {e}");
+                *status = self.mon_msg.clone();
+                return;
+            }
+            Some(duration_s)
+        };
         let label = non_empty(&self.mon_label);
         let archive = self.mon_archive;
         let (tx, rx) = mpsc::channel();
@@ -1217,11 +1525,74 @@ impl OyunmoduPanels {
         self.mon_progress = Some((0, 0.0));
         self.mon_report = None;
         self.mon_output.clear();
-        self.mon_msg = format!("{}...", i18n::tr("Gözlem başladı"));
+        self.mon_command_log.clear();
+        self.mon_file_msg.clear();
+        self.mon_command_active = command.is_some();
+        self.mon_msg = if command.is_some() {
+            format!("{}...", i18n::tr("Komut gözleniyor"))
+        } else {
+            format!("{}...", i18n::tr("Gözlem başladı"))
+        };
         *status = self.mon_msg.clone();
         std::thread::spawn(move || {
-            let mut mon = Monitor::new(SystemRoots::default(), interval_ms, label, None);
             let interval = Duration::from_millis(interval_ms);
+            if let Some(cmd) = command {
+                let mut mon = Monitor::new(
+                    SystemRoots::default(),
+                    interval_ms,
+                    label,
+                    Some(cmd.clone()),
+                );
+                let start = Instant::now();
+                let mut last_sample_t = 0.0_f64;
+                let mut samples = 1usize;
+                mon.sample(0.0);
+                let _ = tx.send(MonitorMsg::Progress {
+                    samples,
+                    elapsed_s: 0.0,
+                });
+                let line_tx = tx.clone();
+                let outcome = procrun::run_captured(
+                    &cmd,
+                    &cancel,
+                    Some(interval),
+                    move |line| {
+                        let _ = line_tx.send(MonitorMsg::Output(line));
+                    },
+                    || {
+                        let t = start.elapsed().as_secs_f64();
+                        if t > last_sample_t + 1e-9 {
+                            mon.sample(t);
+                            last_sample_t = t;
+                            samples += 1;
+                            let _ = tx.send(MonitorMsg::Progress {
+                                samples,
+                                elapsed_s: t,
+                            });
+                        }
+                    },
+                );
+                match outcome {
+                    Ok(out) => {
+                        let elapsed = start.elapsed().as_secs_f64();
+                        if elapsed > last_sample_t + 1e-9 {
+                            mon.sample(elapsed);
+                        }
+                        let report = mon.finish(Some(out.exit_code));
+                        let _ = tx.send(MonitorMsg::Done {
+                            report: Box::new(report),
+                            archive,
+                            cancelled: out.cancelled,
+                        });
+                    }
+                    Err(e) => {
+                        let _ = tx.send(MonitorMsg::Failed(e));
+                    }
+                }
+                return;
+            }
+            let duration_s = duration_s.unwrap_or(monitor::DEFAULT_DURATION_S);
+            let mut mon = Monitor::new(SystemRoots::default(), interval_ms, label, None);
             let total = Duration::from_secs_f64(duration_s);
             let start = Instant::now();
             let mut last_sample_t = 0.0_f64;
@@ -1308,13 +1679,18 @@ impl OyunmoduPanels {
         } else {
             i18n::tr("Gözlem tamamlandı")
         };
+        let command_note = report
+            .command_exit_code
+            .map(|code| format!(" · {}: {code}", i18n::tr("komut çıkış kodu")))
+            .unwrap_or_default();
         let summary = format!(
-            "{}: {} {} · {:.2} s{}",
+            "{}: {} {} · {:.2} s{}{}",
             title,
             report.summary.samples,
             i18n::tr("örnek"),
             report.duration_s,
-            archive_note
+            archive_note,
+            command_note
         );
         if let Some(err) = archive_err {
             self.mon_msg = format!("✗ {summary} ({}: {err})", i18n::tr("Arşiv kaydedilemedi"));
@@ -1347,6 +1723,9 @@ impl OyunmoduPanels {
                         self.mon_progress = Some((samples, elapsed_s));
                     }
                 }
+                MonitorMsg::Output(line) => {
+                    push_log_line(&mut self.mon_command_log, line);
+                }
                 MonitorMsg::Done {
                     report,
                     archive,
@@ -1355,7 +1734,16 @@ impl OyunmoduPanels {
                     self.mon_rx = None;
                     self.mon_cancel = None;
                     self.mon_progress = None;
+                    self.mon_command_active = false;
                     self.finish_monitor(*report, archive, cancelled, status);
+                }
+                MonitorMsg::Failed(e) => {
+                    self.mon_rx = None;
+                    self.mon_cancel = None;
+                    self.mon_progress = None;
+                    self.mon_command_active = false;
+                    self.mon_msg = format!("✗ {e}");
+                    *status = self.mon_msg.clone();
                 }
             }
         }
@@ -1363,6 +1751,7 @@ impl OyunmoduPanels {
             self.mon_rx = None;
             self.mon_cancel = None;
             self.mon_progress = None;
+            self.mon_command_active = false;
             self.mon_msg = "✗ Gözlem iş parçacığı sonuç göndermeden kapandı.".to_string();
             *status = self.mon_msg.clone();
         }
@@ -1370,11 +1759,14 @@ impl OyunmoduPanels {
 
     pub fn ui_monitor(&mut self, ui: &mut egui::Ui, status: &mut String) {
         let running = self.mon_rx.is_some();
+        let command_mode = self.mon_command_active;
+        let command_entered = !self.mon_command.trim().is_empty();
         let cancel_requested = self
             .mon_cancel
             .as_ref()
             .is_some_and(|c| c.load(Ordering::SeqCst));
         let report = self.mon_report.clone();
+        let command_log = log_text(&self.mon_command_log);
         theme::card(ui, |ui| {
             theme::subheading(ui, &i18n::tr("Gözlem (4. aşama)"));
             theme::muted(
@@ -1391,7 +1783,7 @@ impl OyunmoduPanels {
                 );
                 ui.label(i18n::tr("Süre (s):"));
                 ui.add_enabled(
-                    !running,
+                    !running && !command_mode && !command_entered,
                     egui::TextEdit::singleline(&mut self.mon_duration_s).desired_width(70.0),
                 );
                 ui.label(i18n::tr("Etiket (isteğe bağlı):"));
@@ -1404,6 +1796,21 @@ impl OyunmoduPanels {
                     egui::Checkbox::new(&mut self.mon_archive, i18n::tr("Raporu arşivle")),
                 );
             });
+            ui.horizontal(|ui| {
+                ui.label(i18n::tr("Gözlemlenecek komut (boş = süreli):"));
+                ui.add_enabled(
+                    !running,
+                    egui::TextEdit::singleline(&mut self.mon_command)
+                        .desired_width(460.0)
+                        .hint_text("oyun -novid +fps_max 300"),
+                );
+            });
+            theme::muted(
+                ui,
+                &i18n::tr(
+                    "Komut yazılırsa süre alanı yok sayılır; gözlem komut bitince sonlanır. Komut çıktısı canlı gösterilir ve Durdur komutu sonlandırır.",
+                ),
+            );
             ui.horizontal(|ui| {
                 if ui
                     .add_enabled(!running, egui::Button::new(i18n::tr("Başlat")))
@@ -1427,38 +1834,66 @@ impl OyunmoduPanels {
                 if running {
                     ui.spinner();
                     if let Some((samples, elapsed)) = self.mon_progress {
-                        theme::muted(
-                            ui,
-                            &format!(
+                        let progress = if command_mode {
+                            format!(
+                                "{}: {} · {:.1} s ({})",
+                                i18n::tr("Örnek"),
+                                samples,
+                                elapsed,
+                                i18n::tr("komut bitince durur")
+                            )
+                        } else {
+                            format!(
                                 "{}: {} · {:.1} / {} s",
                                 i18n::tr("Örnek"),
                                 samples,
                                 elapsed,
                                 self.mon_duration_s.trim()
-                            ),
-                        );
+                            )
+                        };
+                        theme::muted(ui, &progress);
                     }
                 }
             });
-            theme::muted(
-                ui,
-                &i18n::tr("Sarmalanan komutla gözlem için CLI: oyunmodu olc -- <komut>"),
-            );
             show_msg(ui, &self.mon_msg);
+            if !command_log.is_empty() {
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(i18n::tr("Komut çıktısı")).strong());
+                text_output(ui, &command_log, 8);
+            }
             if let Some(report) = report {
                 ui.separator();
                 let mut json_view = self.mon_json;
-                if ui
-                    .checkbox(&mut json_view, i18n::tr("JSON görünümü"))
-                    .changed()
-                {
-                    self.mon_json = json_view;
-                    self.mon_output = if json_view {
-                        report.to_json_pretty()
-                    } else {
-                        report.format_text()
-                    };
-                }
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .checkbox(&mut json_view, i18n::tr("JSON görünümü"))
+                        .changed()
+                    {
+                        self.mon_json = json_view;
+                        self.mon_output = if json_view {
+                            report.to_json_pretty()
+                        } else {
+                            report.format_text()
+                        };
+                    }
+                    let can_export = !self.mon_output.trim().is_empty();
+                    if ui
+                        .add_enabled(
+                            can_export,
+                            egui::Button::new(i18n::tr("Raporu dışa aktar...")),
+                        )
+                        .clicked()
+                    {
+                        let ext = if self.mon_json { "json" } else { "txt" };
+                        let content = self.mon_output.clone();
+                        self.open_export_dialog(
+                            DialogTarget::ExportMonitorReport,
+                            format!("oyunmodu-gozlem.{ext}"),
+                            content,
+                        );
+                    }
+                });
+                show_msg(ui, &self.mon_file_msg);
                 if !report.warnings.is_empty() {
                     for w in &report.warnings {
                         theme::warn(ui, &format!("• {w}"));
@@ -1476,6 +1911,7 @@ impl OyunmoduPanels {
     // -----------------------------------------------------------------------
 
     fn build_isolation_plan(&mut self, status: &mut String) {
+        self.iso_log.clear();
         let command = match isolate::split_command_line(&self.iso_command) {
             Ok(v) => v,
             Err(e) => {
@@ -1545,53 +1981,96 @@ impl OyunmoduPanels {
             *status = self.iso_msg.clone();
             return;
         }
+        if plan.argv.is_empty() {
+            self.iso_msg = format!("✗ {}", i18n::tr("İzolasyon komutu boş."));
+            *status = self.iso_msg.clone();
+            return;
+        }
         let (tx, rx) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.iso_cancel = Some(Arc::clone(&cancel));
         self.iso_rx = Some(rx);
-        self.iso_running = true;
+        self.iso_log.clear();
+        self.iso_output = plan.format_text();
         self.iso_msg = format!("{}...", i18n::tr("İzole komut çalışıyor"));
         *status = self.iso_msg.clone();
         std::thread::spawn(move || {
-            let res = isolate::run_plan_with(&plan, isolate::run_argv).map_err(|e| e.to_string());
-            let _ = tx.send(res);
+            let line_tx = tx.clone();
+            let outcome = procrun::run_captured(
+                &plan.argv,
+                &cancel,
+                None,
+                move |line| {
+                    let _ = line_tx.send(IsoMsg::Output(line));
+                },
+                || {},
+            );
+            let _ = tx.send(IsoMsg::Done(outcome));
         });
     }
 
     fn poll_isolate(&mut self, status: &mut String) {
-        let mut done = None;
+        let mut msgs = Vec::new();
         let mut disconnected = false;
         if let Some(rx) = &self.iso_rx {
-            match rx.try_recv() {
-                Ok(res) => done = Some(res),
-                Err(mpsc::TryRecvError::Empty) => {}
-                Err(mpsc::TryRecvError::Disconnected) => disconnected = true,
+            loop {
+                match rx.try_recv() {
+                    Ok(m) => msgs.push(m),
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
             }
         }
-        if let Some(res) = done {
-            self.iso_rx = None;
-            self.iso_running = false;
-            match res {
-                Ok(code) => {
-                    self.iso_msg = format!(
-                        "✓ {}: {}",
-                        i18n::tr("İzole komut tamamlandı, çıkış kodu"),
-                        code
-                    );
-                    *status = self.iso_msg.clone();
-                    history::record(
-                        "Oyunmodu izolasyon",
-                        &format!("çıkış kodu {code}"),
-                        code == 0,
-                    );
-                }
-                Err(e) => {
-                    self.iso_msg = format!("✗ {e}");
-                    *status = self.iso_msg.clone();
-                    history::record("Oyunmodu izolasyon", "başarısız", false);
+        for msg in msgs {
+            match msg {
+                IsoMsg::Output(line) => push_log_line(&mut self.iso_log, line),
+                IsoMsg::Done(res) => {
+                    self.iso_rx = None;
+                    self.iso_cancel = None;
+                    match res {
+                        Ok(out) if out.cancelled => {
+                            self.iso_msg = format!(
+                                "{} ({}: {}).",
+                                i18n::tr("İzole komut durduruldu"),
+                                i18n::tr("çıkış kodu"),
+                                out.exit_code
+                            );
+                            *status = self.iso_msg.clone();
+                            history::record(
+                                "Oyunmodu izolasyon",
+                                &format!("durduruldu (çıkış kodu {})", out.exit_code),
+                                true,
+                            );
+                        }
+                        Ok(out) => {
+                            let code = out.exit_code;
+                            self.iso_msg = format!(
+                                "✓ {}: {}",
+                                i18n::tr("İzole komut tamamlandı, çıkış kodu"),
+                                code
+                            );
+                            *status = self.iso_msg.clone();
+                            history::record(
+                                "Oyunmodu izolasyon",
+                                &format!("çıkış kodu {code}"),
+                                code == 0,
+                            );
+                        }
+                        Err(e) => {
+                            self.iso_msg = format!("✗ {e}");
+                            *status = self.iso_msg.clone();
+                            history::record("Oyunmodu izolasyon", "başarısız", false);
+                        }
+                    }
                 }
             }
-        } else if disconnected {
+        }
+        if disconnected && self.iso_rx.is_some() {
             self.iso_rx = None;
-            self.iso_running = false;
+            self.iso_cancel = None;
             self.iso_msg = "✗ İzolasyon iş parçacığı sonuç göndermeden kapandı.".to_string();
             *status = self.iso_msg.clone();
         }
@@ -1599,6 +2078,11 @@ impl OyunmoduPanels {
 
     pub fn ui_isolation(&mut self, ui: &mut egui::Ui, status: &mut String) {
         let running = self.iso_rx.is_some();
+        let cancel_requested = self
+            .iso_cancel
+            .as_ref()
+            .is_some_and(|c| c.load(Ordering::SeqCst));
+        let log = log_text(&self.iso_log);
         let mut changed = false;
         theme::card(ui, |ui| {
             theme::subheading(ui, &i18n::tr("CPU İzolasyonu (5. aşama)"));
@@ -1633,6 +2117,7 @@ impl OyunmoduPanels {
             if changed {
                 self.iso_plan = None;
                 self.iso_output.clear();
+                self.iso_log.clear();
                 self.iso_msg.clear();
             }
             ui.horizontal(|ui| {
@@ -1649,6 +2134,19 @@ impl OyunmoduPanels {
                 {
                     self.run_isolation(status);
                 }
+                if ui
+                    .add_enabled(
+                        running && !cancel_requested,
+                        egui::Button::new(i18n::tr("Durdur")),
+                    )
+                    .clicked()
+                {
+                    if let Some(cancel) = &self.iso_cancel {
+                        cancel.store(true, Ordering::SeqCst);
+                    }
+                    self.iso_msg = format!("{}...", i18n::tr("Durduruluyor"));
+                    *status = self.iso_msg.clone();
+                }
                 if running {
                     ui.spinner();
                     theme::muted(ui, &i18n::tr("Komut çalışıyor..."));
@@ -1662,11 +2160,18 @@ impl OyunmoduPanels {
                 theme::muted(
                     ui,
                     &i18n::tr(
-                        "Komut normal kullanıcı olarak çalışır; systemd-run kapsamı komut bitince kalkar. Çıktıyı terminalde görmek için CLI kullanın.",
+                        "Komut normal kullanıcı olarak çalışır; systemd-run kapsamı komut bitince kalkar. Çıktı aşağıda canlı gösterilir; Durdur komut grubunu sonlandırır.",
                     ),
                 );
             }
             text_output(ui, &self.iso_output, 12);
+            if !log.is_empty() {
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(i18n::tr("Komut çıktısı")).strong());
+                text_output(ui, &log, 12);
+            } else if running {
+                theme::muted(ui, &i18n::tr("Komut çıktısı bekleniyor..."));
+            }
         });
     }
 
@@ -1730,44 +2235,308 @@ impl OyunmoduPanels {
     }
 
     fn apply_irq_plan(&mut self, status: &mut String) {
+        self.start_irq_apply_with(status, priv_runner);
+    }
+
+    /// IRQ planını arka plan iş parçacığında uygular. İsteğe bağlı komut
+    /// verilmişse komut yakalanan çıktıyla çalıştırılır ve normal çıkışta,
+    /// hata durumunda veya Durdur ile otomatik olarak geri alınır. Root
+    /// onayı (`pkexec`) sırasında arayüz yanıt vermeye devam eder.
+    fn start_irq_apply_with<F>(&mut self, status: &mut String, runner: F)
+    where
+        F: Fn(&[serde_json::Value]) -> Result<(), String> + Send + 'static,
+    {
+        if self.irq_rx.is_some() {
+            return;
+        }
         let Some(plan) = self.irq_plan.clone() else {
             self.irq_msg = format!("✗ {}", i18n::tr("Önce plan oluşturun."));
             *status = self.irq_msg.clone();
             return;
         };
-        match irqroute::apply_plan_with(&plan, None, None, priv_runner) {
-            Ok(outcome) => {
-                let sid = outcome.session.session_id.clone();
-                self.irq_msg = format!(
-                    "✓ {} {} | {} {} | {}: oyunmodu geri-al --oturum {} --uygula",
-                    outcome.applied_lines,
-                    i18n::tr("hat uygulandı"),
-                    i18n::tr("oturum"),
-                    sid,
-                    i18n::tr("Geri alma"),
-                    sid
-                );
-                *status = format!("✓ IRQ uygulandı: oturum {sid}");
-                history::record(
-                    "Oyunmodu IRQ yönlendirme",
-                    &format!("oturum {sid}, {} hat", outcome.applied_lines),
-                    true,
-                );
-                // Yeni oturum Oturumlar sekmesinde hemen seçili gelir.
-                self.selected_session = sid.clone();
-            }
+        if plan.selected == 0 {
+            self.irq_msg = format!(
+                "✗ {}",
+                i18n::tr("Seçili IRQ hattı yok; uygulanacak değişiklik bulunmuyor.")
+            );
+            *status = self.irq_msg.clone();
+            return;
+        }
+        let command = match isolate::split_command_line(&self.irq_command) {
+            Ok(v) if v.is_empty() => None,
+            Ok(v) => Some(v),
             Err(e) => {
                 self.irq_msg = format!("✗ {e}");
                 *status = self.irq_msg.clone();
-                history::record("Oyunmodu IRQ yönlendirme", "başarısız", false);
+                return;
+            }
+        };
+        let (tx, rx) = mpsc::channel();
+        let cancel = command.as_ref().map(|_| Arc::new(AtomicBool::new(false)));
+        self.irq_rx = Some(rx);
+        self.irq_cancel = cancel.clone();
+        self.irq_applying = true;
+        self.irq_command_running = false;
+        self.irq_restoring = false;
+        self.irq_confirm = false;
+        self.irq_log.clear();
+        self.irq_msg = format!(
+            "{}...",
+            i18n::tr("IRQ değişiklikleri uygulanıyor (root onayı istenebilir)")
+        );
+        *status = self.irq_msg.clone();
+        let owner_pid = command.as_ref().map(|_| std::process::id());
+        std::thread::spawn(move || {
+            let outcome =
+                match irqroute::apply_plan_with(&plan, owner_pid, command.clone(), |ops| {
+                    runner(ops)
+                }) {
+                    Ok(o) => o,
+                    Err(e) => {
+                        let _ = tx.send(IrqMsg::Failed(e.to_string()));
+                        return;
+                    }
+                };
+            let session_id = outcome.session.session_id.clone();
+            let applied_lines = outcome.applied_lines;
+            let Some(cmd) = command else {
+                let _ = tx.send(IrqMsg::Done {
+                    session_id,
+                    applied_lines,
+                    command_exit_code: None,
+                    cancelled: false,
+                    restored: None,
+                    command_error: None,
+                });
+                return;
+            };
+            let _ = tx.send(IrqMsg::Started {
+                session_id: session_id.clone(),
+                applied_lines,
+            });
+            let cancel = cancel.expect("komut sarmalanırken iptal bayrağı bulunmalı");
+            let line_tx = tx.clone();
+            let run_res = procrun::run_captured(
+                &cmd,
+                &cancel,
+                None,
+                move |line| {
+                    let _ = line_tx.send(IrqMsg::Output(line));
+                },
+                || {},
+            );
+            let (command_exit_code, cancelled, command_error) = match run_res {
+                Ok(out) => (Some(out.exit_code), out.cancelled, None),
+                Err(e) => (None, false, Some(e)),
+            };
+            let _ = tx.send(IrqMsg::Restoring {
+                session_id: session_id.clone(),
+            });
+            let restored = Some(
+                session::restore_session_with(&session_id, |ops| runner(ops))
+                    .map(|_| ())
+                    .map_err(|e| e.to_string()),
+            );
+            let _ = tx.send(IrqMsg::Done {
+                session_id,
+                applied_lines,
+                command_exit_code,
+                cancelled,
+                restored,
+                command_error,
+            });
+        });
+    }
+
+    fn poll_irq(&mut self, status: &mut String) {
+        let mut msgs = Vec::new();
+        let mut disconnected = false;
+        if let Some(rx) = &self.irq_rx {
+            loop {
+                match rx.try_recv() {
+                    Ok(m) => msgs.push(m),
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
             }
         }
-        self.irq_confirm = false;
-        self.refresh_sessions();
+        for msg in msgs {
+            match msg {
+                IrqMsg::Started {
+                    session_id,
+                    applied_lines,
+                } => {
+                    self.irq_applying = false;
+                    self.irq_command_running = true;
+                    self.irq_restoring = false;
+                    self.irq_msg = format!(
+                        "✓ {} {} · {} {} · {}...",
+                        applied_lines,
+                        i18n::tr("hat uygulandı"),
+                        i18n::tr("oturum"),
+                        session_id,
+                        i18n::tr("komut çalışıyor")
+                    );
+                    *status = format!(
+                        "✓ IRQ uygulandı: oturum {}; {}",
+                        session_id,
+                        i18n::tr("komut çalışıyor")
+                    );
+                    // Yeni oturum Oturumlar sekmesinde hemen seçili gelir.
+                    self.selected_session = session_id;
+                    self.refresh_sessions();
+                }
+                IrqMsg::Restoring { session_id } => {
+                    self.irq_applying = false;
+                    self.irq_command_running = false;
+                    self.irq_restoring = true;
+                    self.irq_cancel = None;
+                    self.irq_msg = format!(
+                        "{}: {} {}...",
+                        i18n::tr("Geri alma sürüyor (root onayı istenebilir)"),
+                        i18n::tr("oturum"),
+                        session_id
+                    );
+                    *status = self.irq_msg.clone();
+                    self.refresh_sessions();
+                }
+                IrqMsg::Output(line) => push_log_line(&mut self.irq_log, line),
+                IrqMsg::Failed(e) => {
+                    self.irq_rx = None;
+                    self.irq_cancel = None;
+                    self.irq_applying = false;
+                    self.irq_command_running = false;
+                    self.irq_restoring = false;
+                    self.irq_confirm = false;
+                    self.irq_msg = format!("✗ {e}");
+                    *status = self.irq_msg.clone();
+                    history::record("Oyunmodu IRQ yönlendirme", "başarısız", false);
+                    self.refresh_sessions();
+                }
+                IrqMsg::Done {
+                    session_id,
+                    applied_lines,
+                    command_exit_code,
+                    cancelled,
+                    restored,
+                    command_error,
+                } => {
+                    self.irq_rx = None;
+                    self.irq_cancel = None;
+                    self.irq_applying = false;
+                    self.irq_command_running = false;
+                    self.irq_restoring = false;
+                    self.irq_confirm = false;
+                    self.selected_session = session_id.clone();
+                    let session_text = format!("{} {}", i18n::tr("oturum"), session_id);
+                    let had_command = restored.is_some();
+                    let (msg, ok) = match restored {
+                        None => {
+                            let msg = format!(
+                                "✓ {} {} | {} | {}: oyunmodu geri-al --oturum {} --uygula",
+                                applied_lines,
+                                i18n::tr("hat uygulandı"),
+                                session_text,
+                                i18n::tr("Geri alma"),
+                                session_id
+                            );
+                            (msg, true)
+                        }
+                        Some(restore_res) => {
+                            let what = if let Some(err) = &command_error {
+                                format!("{}: {err}", i18n::tr("Komut başlatılamadı"))
+                            } else if let Some(code) = command_exit_code {
+                                if cancelled {
+                                    format!(
+                                        "{} ({}: {})",
+                                        i18n::tr("Komut durduruldu"),
+                                        i18n::tr("çıkış kodu"),
+                                        code
+                                    )
+                                } else {
+                                    format!(
+                                        "{} ({}: {})",
+                                        i18n::tr("Komut tamamlandı"),
+                                        i18n::tr("çıkış kodu"),
+                                        code
+                                    )
+                                }
+                            } else {
+                                i18n::tr("Komut tamamlandı")
+                            };
+                            match restore_res {
+                                Ok(()) => {
+                                    let clean = command_error.is_none();
+                                    let msg = format!(
+                                        "{} {what} · {session_text} · {}",
+                                        if clean { "✓" } else { "✗" },
+                                        i18n::tr("geri alındı")
+                                    );
+                                    (
+                                        msg,
+                                        clean && !cancelled && command_exit_code.unwrap_or(0) == 0,
+                                    )
+                                }
+                                Err(e) => {
+                                    let msg = format!(
+                                        "✗ {what} · {session_text} · {}: {e} · {}: oyunmodu geri-al --oturum {} --uygula",
+                                        i18n::tr("geri alınamadı"),
+                                        i18n::tr("Geri alma"),
+                                        session_id
+                                    );
+                                    (msg, false)
+                                }
+                            }
+                        }
+                    };
+                    self.irq_msg = msg;
+                    *status = self.irq_msg.clone();
+                    if had_command {
+                        let detail = format!(
+                            "oturum {session_id}, {applied_lines} hat{}",
+                            command_exit_code
+                                .map(|c| format!(", çıkış kodu {c}"))
+                                .unwrap_or_default()
+                        );
+                        history::record("Oyunmodu IRQ yönlendirme", &detail, ok);
+                    } else {
+                        history::record(
+                            "Oyunmodu IRQ yönlendirme",
+                            &format!("oturum {session_id}, {applied_lines} hat"),
+                            true,
+                        );
+                    }
+                    self.refresh_sessions();
+                }
+            }
+        }
+        if disconnected && self.irq_rx.is_some() {
+            self.irq_rx = None;
+            self.irq_cancel = None;
+            self.irq_applying = false;
+            self.irq_command_running = false;
+            self.irq_restoring = false;
+            self.irq_confirm = false;
+            self.irq_msg = "✗ IRQ iş parçacığı sonuç göndermeden kapandı.".to_string();
+            *status = self.irq_msg.clone();
+            self.refresh_sessions();
+        }
     }
 
     pub fn ui_irq(&mut self, ui: &mut egui::Ui, status: &mut String) {
-        let mut changed = false;
+        let busy = self.irq_rx.is_some();
+        let applying = self.irq_applying;
+        let command_running = self.irq_command_running;
+        let restoring = self.irq_restoring;
+        let cancel_requested = self
+            .irq_cancel
+            .as_ref()
+            .is_some_and(|c| c.load(Ordering::SeqCst));
+        let log = log_text(&self.irq_log);
+        let mut plan_changed = false;
         theme::card(ui, |ui| {
             theme::subheading(ui, &i18n::tr("IRQ Yönlendirme (6. aşama)"));
             theme::muted(
@@ -1776,46 +2545,52 @@ impl OyunmoduPanels {
                     "Plan salt okunurdur. Uygulama yalnızca açık onayla ve root yardımcısı üzerinden /proc/irq/<N>/smp_affinity_list dosyalarına yazılır; kalıcı ayar yapılmaz.",
                 ),
             );
-            ui.horizontal(|ui| {
-                ui.label(i18n::tr("Hedef CPU listesi (ör. 8-11):"));
-                changed |= ui.text_edit_singleline(&mut self.irq_target).changed();
-            });
-            ui.horizontal(|ui| {
-                ui.label(i18n::tr("Seçim:"));
-                changed |= ui
-                    .radio_value(
-                        &mut self.irq_mode,
-                        IrqMode::Gpu,
-                        i18n::tr("GPU IRQ hatları"),
-                    )
-                    .changed();
-                changed |= ui
-                    .radio_value(
-                        &mut self.irq_mode,
-                        IrqMode::Explicit,
-                        i18n::tr("Belirli IRQ numaraları"),
-                    )
-                    .changed();
-            });
-            if self.irq_mode == IrqMode::Explicit {
+            ui.add_enabled_ui(!busy, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(i18n::tr("IRQ numaraları (virgül/boşlukla):"));
-                    changed |= ui.text_edit_singleline(&mut self.irq_irqs).changed();
+                    ui.label(i18n::tr("Hedef CPU listesi (ör. 8-11):"));
+                    plan_changed |= ui.text_edit_singleline(&mut self.irq_target).changed();
                 });
-            }
-            changed |= ui
-                .checkbox(
-                    &mut self.irq_allow_shared,
-                    i18n::tr("Paylaşımlı hatları da dahil et (diğer aygıtları etkileyebilir)"),
-                )
-                .changed();
-            if changed {
+                ui.horizontal(|ui| {
+                    ui.label(i18n::tr("Seçim:"));
+                    plan_changed |= ui
+                        .radio_value(
+                            &mut self.irq_mode,
+                            IrqMode::Gpu,
+                            i18n::tr("GPU IRQ hatları"),
+                        )
+                        .changed();
+                    plan_changed |= ui
+                        .radio_value(
+                            &mut self.irq_mode,
+                            IrqMode::Explicit,
+                            i18n::tr("Belirli IRQ numaraları"),
+                        )
+                        .changed();
+                });
+                if self.irq_mode == IrqMode::Explicit {
+                    ui.horizontal(|ui| {
+                        ui.label(i18n::tr("IRQ numaraları (virgül/boşlukla):"));
+                        plan_changed |= ui.text_edit_singleline(&mut self.irq_irqs).changed();
+                    });
+                }
+                plan_changed |= ui
+                    .checkbox(
+                        &mut self.irq_allow_shared,
+                        i18n::tr("Paylaşımlı hatları da dahil et (diğer aygıtları etkileyebilir)"),
+                    )
+                    .changed();
+            });
+            if plan_changed {
                 self.irq_plan = None;
                 self.irq_confirm = false;
                 self.irq_output.clear();
+                self.irq_log.clear();
                 self.irq_msg.clear();
             }
-            if ui.button(i18n::tr("Plan oluştur")).clicked() {
+            if ui
+                .add_enabled(!busy, egui::Button::new(i18n::tr("Plan oluştur")))
+                .clicked()
+            {
                 self.build_irq_plan(status);
             }
             show_msg(ui, &self.irq_msg);
@@ -1827,6 +2602,7 @@ impl OyunmoduPanels {
             ui.add_space(10.0);
             let mut confirm = self.irq_confirm;
             let mut apply_clicked = false;
+            let mut stop_clicked = false;
             theme::card(ui, |ui| {
                 theme::subheading(ui, &i18n::tr("Uygulama (root)"));
                 if plan.selected == 0 {
@@ -1836,12 +2612,45 @@ impl OyunmoduPanels {
                     );
                     return;
                 }
-                theme::warn(
-                    ui,
-                    &i18n::tr(
-                        "Dikkat: Uygulama root yetkisiyle /proc/irq/<N>/smp_affinity_list dosyalarını geçici olarak değiştirir. Eski CPU listeleri oturum kaydına yazılır; kalıcı ayar yapılmaz. GUI'de sarmalanan komut olmadığından değişiklikler siz geri alana kadar etkin kalır. Geri alma: Oturumlar sekmesi veya `oyunmodu geri-al --oturum <ID> --uygula`.",
-                    ),
-                );
+                let has_command = !self.irq_command.trim().is_empty();
+                ui.horizontal(|ui| {
+                    ui.label(i18n::tr(
+                        "Sarmalanacak komut (isteğe bağlı; boş = elle geri al):",
+                    ));
+                    if ui
+                        .add_enabled(
+                            !busy,
+                            egui::TextEdit::singleline(&mut self.irq_command)
+                                .desired_width(460.0)
+                                .hint_text("cs2 -novid +fps_max 300"),
+                        )
+                        .changed()
+                    {
+                        confirm = false;
+                        self.irq_confirm = false;
+                    }
+                });
+                if has_command {
+                    theme::muted(
+                        ui,
+                        &i18n::tr(
+                            "Komut verilirse IRQ değişiklikleri komut boyunca geçerli olur; komut normal çıkışta, hata durumunda veya Durdur ile otomatik geri alınır. Komut çıktısı aşağıda canlı gösterilir.",
+                        ),
+                    );
+                    theme::warn(
+                        ui,
+                        &i18n::tr(
+                            "Dikkat: Uygulama root yetkisiyle /proc/irq/<N>/smp_affinity_list dosyalarını geçici olarak değiştirir. Eski CPU listeleri oturum kaydına yazılır; kalıcı ayar yapılmaz. Komut çalışırken değişiklikler etkindir; çıkışta otomatik geri alınır. Root onayı için pkexec istenebilir.",
+                        ),
+                    );
+                } else {
+                    theme::warn(
+                        ui,
+                        &i18n::tr(
+                            "Dikkat: Uygulama root yetkisiyle /proc/irq/<N>/smp_affinity_list dosyalarını geçici olarak değiştirir. Eski CPU listeleri oturum kaydına yazılır; kalıcı ayar yapılmaz. Komut sarmalanmadığı için değişiklikler siz geri alana kadar etkin kalır. Geri alma: Oturumlar sekmesi veya `oyunmodu geri-al --oturum <ID> --uygula`.",
+                        ),
+                    );
+                }
                 theme::muted(
                     ui,
                     &format!(
@@ -1853,23 +2662,69 @@ impl OyunmoduPanels {
                         plan.selected
                     ),
                 );
-                ui.checkbox(
-                    &mut confirm,
-                    i18n::tr("Planı ve geri alma adımını okudum; root işlemini onaylıyorum."),
+                ui.add_enabled(
+                    !busy,
+                    egui::Checkbox::new(
+                        &mut confirm,
+                        i18n::tr("Planı ve geri alma adımını okudum; root işlemini onaylıyorum."),
+                    ),
                 );
-                if ui
-                    .add_enabled(
-                        confirm,
-                        egui::Button::new(i18n::tr("IRQ değişikliklerini uygula (root)")),
-                    )
-                    .clicked()
-                {
-                    apply_clicked = true;
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(
+                            confirm && !busy,
+                            egui::Button::new(i18n::tr("IRQ değişikliklerini uygula (root)")),
+                        )
+                        .clicked()
+                    {
+                        apply_clicked = true;
+                    }
+                    if ui
+                        .add_enabled(
+                            command_running && !cancel_requested,
+                            egui::Button::new(i18n::tr("Durdur ve geri al")),
+                        )
+                        .clicked()
+                    {
+                        stop_clicked = true;
+                    }
+                    if busy {
+                        ui.spinner();
+                        let text = if applying {
+                            i18n::tr("IRQ değişiklikleri uygulanıyor (root onayı istenebilir)...")
+                        } else if command_running {
+                            i18n::tr("Komut çalışıyor; çıkışta otomatik geri alınacak...")
+                        } else if restoring {
+                            i18n::tr("Geri alma sürüyor (root onayı istenebilir)...")
+                        } else {
+                            i18n::tr("IRQ işlemi sürüyor...")
+                        };
+                        theme::muted(ui, &text);
+                    }
+                });
+                if !log.is_empty() {
+                    ui.add_space(4.0);
+                    ui.label(egui::RichText::new(i18n::tr("Komut çıktısı")).strong());
+                    text_output(ui, &log, 12);
+                } else if command_running {
+                    theme::muted(ui, &i18n::tr("Komut çıktısı bekleniyor..."));
                 }
             });
             self.irq_confirm = confirm;
             if apply_clicked {
                 self.apply_irq_plan(status);
+                self.irq_confirm = false;
+            }
+            if stop_clicked {
+                if let Some(cancel) = &self.irq_cancel {
+                    cancel.store(true, Ordering::SeqCst);
+                }
+                self.irq_msg = format!(
+                    "{}... ({})",
+                    i18n::tr("Durduruluyor"),
+                    i18n::tr("komut sonlandırılıp değişiklikler geri alınacak")
+                );
+                *status = self.irq_msg.clone();
             }
         }
     }
@@ -1883,6 +2738,24 @@ fn field(ui: &mut egui::Ui, label: &str, value: &mut String) {
     ui.label(label);
     ui.add(egui::TextEdit::singleline(value).desired_width(360.0));
     ui.end_row();
+}
+
+fn push_log_line(lines: &mut VecDeque<String>, line: String) {
+    let line = if line.chars().count() > MAX_LOG_LINE_CHARS {
+        let mut truncated: String = line.chars().take(MAX_LOG_LINE_CHARS).collect();
+        truncated.push('…');
+        truncated
+    } else {
+        line
+    };
+    if lines.len() >= MAX_LOG_LINES {
+        lines.pop_front();
+    }
+    lines.push_back(line);
+}
+
+fn log_text(lines: &VecDeque<String>) -> String {
+    lines.iter().cloned().collect::<Vec<_>>().join("\n")
 }
 
 fn text_output(ui: &mut egui::Ui, text: &str, rows: usize) {
@@ -2170,5 +3043,381 @@ mod tests {
         assert!(parse_irq_numbers("0").is_err());
         assert!(parse_irq_numbers("70000").is_err());
         assert!(parse_irq_numbers("abc").is_err());
+    }
+
+    fn test_env(label: &str) -> (PathBuf, crate::core::paths::EnvGuard) {
+        let dir = std::env::temp_dir().join(format!(
+            "abrek-oyunmodu-panels-{}-{}-{}",
+            std::process::id(),
+            label,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let state_dir = dir.join("state");
+        let env = crate::core::paths::EnvGuard::set(&[
+            ("ABREK_STATE_DIR", state_dir.to_string_lossy().to_string()),
+            (
+                "ABREK_CONFIG_DIR",
+                dir.join("config").to_string_lossy().to_string(),
+            ),
+        ]);
+        (dir, env)
+    }
+
+    fn wait_idle(panels: &mut OyunmoduPanels, status: &mut String, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
+        while panels.is_busy() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+            panels.poll(status);
+        }
+        assert!(
+            !panels.is_busy(),
+            "arka plan işi zamanında bitmedi: irq={} iso={} mon={} sess={}",
+            panels.irq_msg,
+            panels.iso_msg,
+            panels.mon_msg,
+            panels.session_msg
+        );
+    }
+
+    fn fixture_change() -> session::SessionChange {
+        session::SessionChange::IrqAffinity {
+            irq: 99,
+            labels: "fixture".to_string(),
+            old_cpus: "0".to_string(),
+            new_cpus: "1".to_string(),
+        }
+    }
+
+    fn fixture_irq_plan() -> IrqPlan {
+        IrqPlan {
+            target_cpus: vec![2, 3],
+            target_list: "2-3".to_string(),
+            lines: vec![irqroute::IrqLinePlan {
+                irq: 16,
+                labels: "vmwgfx".to_string(),
+                kinds: Vec::new(),
+                shared: false,
+                old_cpus: "0-1".to_string(),
+                new_cpus: "2-3".to_string(),
+                selected: true,
+                reason: None,
+            }],
+            selected: 1,
+            warnings: Vec::new(),
+        }
+    }
+
+    fn fixture_isolation_plan(argv: &[&str]) -> IsolationPlan {
+        IsolationPlan {
+            stage: 5,
+            game_cpus: vec![0],
+            game_list: "0".to_string(),
+            housekeeping_cpus: vec![1],
+            housekeeping_list: "1".to_string(),
+            unit_name: "abrek-test.scope".to_string(),
+            argv: argv.iter().map(|s| s.to_string()).collect(),
+            cgroup_v2: true,
+            cpuset_controller: true,
+            systemd_run: Some("systemd-run".to_string()),
+            systemd_version: Some(250),
+            applicable: true,
+            warnings: Vec::new(),
+            notes: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn async_session_restore_runs_in_background_with_fake_runner() {
+        let _lock = crate::core::paths::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let (dir, env) = test_env("sess-async");
+        let sess = session::create_session(
+            Some(std::process::id()),
+            Some(vec!["true".to_string()]),
+            vec![fixture_change()],
+            vec!["async restore test".to_string()],
+        )
+        .unwrap();
+        let mut panels = OyunmoduPanels::new();
+        panels.refresh_sessions();
+        panels.selected_session = sess.session_id.clone();
+        let mut status = String::new();
+        let calls = Arc::new(std::sync::Mutex::new(Vec::<Vec<serde_json::Value>>::new()));
+        let calls_thread = Arc::clone(&calls);
+        panels.start_session_restore(
+            sess.session_id.clone(),
+            move |ops| {
+                std::thread::sleep(Duration::from_millis(60));
+                calls_thread.lock().unwrap().push(ops.to_vec());
+                Ok(())
+            },
+            &mut status,
+        );
+        // Başlatma çağrısı beklemeden döner; kök işlem arka planda sürer.
+        assert!(panels.session_rx.is_some());
+        assert!(panels.is_busy());
+        wait_idle(&mut panels, &mut status, Duration::from_secs(5));
+        assert!(
+            panels.session_msg.contains("geri alındı"),
+            "mesaj: {}",
+            panels.session_msg
+        );
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0][0]["op"], "irq_affinity");
+        assert_eq!(calls[0][0]["cpus"], "0");
+        let saved = session::list_sessions().unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].status, SessionStatus::Restored);
+        drop(calls);
+        drop(env);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn monitor_wrapped_command_captures_output_and_exit_code() {
+        let _lock = crate::core::paths::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let (dir, env) = test_env("mon-cmd");
+        let mut panels = OyunmoduPanels::new();
+        let mut status = String::new();
+        panels.mon_interval_ms = "50".to_string();
+        // Komut modunda süre alanı yok sayılır; geçersiz olsa bile hata olmamalı.
+        panels.mon_duration_s = "bozuk".to_string();
+        panels.mon_command = "/bin/sh -c 'echo mon-cikti; exit 5'".to_string();
+        panels.mon_archive = false;
+        panels.start_monitor(&mut status);
+        assert!(panels.is_busy());
+        assert!(panels.mon_command_active);
+        assert!(panels.blocks_close());
+        wait_idle(&mut panels, &mut status, Duration::from_secs(8));
+        let report = panels.mon_report.as_ref().expect("komut gözlem raporu yok");
+        assert_eq!(
+            report.command.as_deref(),
+            Some(
+                [
+                    "/bin/sh".to_string(),
+                    "-c".to_string(),
+                    "echo mon-cikti; exit 5".to_string()
+                ]
+                .as_slice()
+            )
+        );
+        assert_eq!(report.command_exit_code, Some(5));
+        assert!(!panels.mon_command_active);
+        assert!(!panels.blocks_close());
+        assert!(log_text(&panels.mon_command_log).contains("mon-cikti"));
+        assert!(
+            panels.mon_msg.contains("Komut tamamlandı") || panels.mon_msg.contains("5"),
+            "mesaj: {}",
+            panels.mon_msg
+        );
+        drop(env);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn isolate_panel_streams_output_and_cancel_terminates_group() {
+        let _lock = crate::core::paths::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let (dir, env) = test_env("iso-live");
+        let mut panels = OyunmoduPanels::new();
+        let mut status = String::new();
+
+        panels.iso_plan = Some(fixture_isolation_plan(&[
+            "/bin/sh",
+            "-c",
+            "echo izole-cikti; echo hata >&2; exit 3",
+        ]));
+        panels.run_isolation(&mut status);
+        assert!(panels.is_busy());
+        assert!(panels.blocks_close());
+        wait_idle(&mut panels, &mut status, Duration::from_secs(5));
+        let log = log_text(&panels.iso_log);
+        assert!(log.contains("izole-cikti"), "log: {log}");
+        assert!(log.contains("hata"), "log: {log}");
+        assert!(panels.iso_msg.contains('3'), "mesaj: {}", panels.iso_msg);
+        assert!(!panels.blocks_close());
+        assert!(panels.iso_cancel.is_none());
+
+        panels.iso_plan = Some(fixture_isolation_plan(&[
+            "/bin/sh",
+            "-c",
+            "echo basladi; exec sleep 30",
+        ]));
+        let start = Instant::now();
+        panels.run_isolation(&mut status);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !log_text(&panels.iso_log).contains("basladi") && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+            panels.poll(&mut status);
+        }
+        assert!(
+            log_text(&panels.iso_log).contains("basladi"),
+            "komut çıktısı gelmedi: {}",
+            panels.iso_msg
+        );
+        // Kapatma isteği de aynı iptal yolunu kullanır.
+        assert!(panels.blocks_close());
+        panels.request_stop_for_close(&mut status);
+        assert!(panels
+            .iso_cancel
+            .as_ref()
+            .is_some_and(|c| c.load(Ordering::SeqCst)));
+        wait_idle(&mut panels, &mut status, Duration::from_secs(5));
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "iptal çok yavaş: {:?}",
+            start.elapsed()
+        );
+        assert!(
+            panels.iso_msg.contains("durduruldu"),
+            "mesaj: {}",
+            panels.iso_msg
+        );
+        assert!(!panels.blocks_close());
+        drop(env);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn irq_wrapped_command_runs_in_background_and_auto_restores() {
+        let _lock = crate::core::paths::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let (dir, env) = test_env("irq-cmd");
+        let mut panels = OyunmoduPanels::new();
+        let mut status = String::new();
+        panels.irq_plan = Some(fixture_irq_plan());
+        panels.irq_command = "/bin/sh -c 'echo irq-cikti; exit 4'".to_string();
+        let calls = Arc::new(std::sync::Mutex::new(Vec::<Vec<serde_json::Value>>::new()));
+        let calls_thread = Arc::clone(&calls);
+        panels.start_irq_apply_with(&mut status, move |ops| {
+            calls_thread.lock().unwrap().push(ops.to_vec());
+            Ok(())
+        });
+        assert!(panels.is_busy());
+        assert!(panels.blocks_close());
+        wait_idle(&mut panels, &mut status, Duration::from_secs(10));
+        let log = log_text(&panels.irq_log);
+        assert!(log.contains("irq-cikti"), "log: {log}");
+        assert!(
+            panels.irq_msg.contains("Komut tamamlandı") && panels.irq_msg.contains("geri alındı"),
+            "mesaj: {}",
+            panels.irq_msg
+        );
+        assert!(!panels.irq_command_running);
+        assert!(!panels.irq_restoring);
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 2, "çağrılar: {calls:?}");
+        assert_eq!(calls[0][0]["op"], "irq_affinity");
+        assert_eq!(calls[0][0]["cpus"], "2-3");
+        assert_eq!(calls[1][0]["op"], "irq_affinity");
+        assert_eq!(calls[1][0]["cpus"], "0-1");
+        drop(calls);
+        let sessions = session::list_sessions().unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].status, SessionStatus::Restored);
+        assert_eq!(panels.selected_session, sessions[0].session_id);
+        assert!(!panels.blocks_close());
+        drop(env);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn irq_wrapped_command_cancel_restores_session() {
+        let _lock = crate::core::paths::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let (dir, env) = test_env("irq-cancel");
+        let mut panels = OyunmoduPanels::new();
+        let mut status = String::new();
+        panels.irq_plan = Some(fixture_irq_plan());
+        panels.irq_command = "/bin/sh -c 'echo basladi; exec sleep 30'".to_string();
+        let calls = Arc::new(std::sync::Mutex::new(Vec::<Vec<serde_json::Value>>::new()));
+        let calls_thread = Arc::clone(&calls);
+        panels.start_irq_apply_with(&mut status, move |ops| {
+            calls_thread.lock().unwrap().push(ops.to_vec());
+            Ok(())
+        });
+        let start = Instant::now();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            panels.poll(&mut status);
+            if panels.irq_command_running && log_text(&panels.irq_log).contains("basladi") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            panels.irq_command_running,
+            "komut başlamadı: {}",
+            panels.irq_msg
+        );
+        let cancel = panels
+            .irq_cancel
+            .clone()
+            .expect("çalışan komut için iptal bayrağı yok");
+        cancel.store(true, Ordering::SeqCst);
+        wait_idle(&mut panels, &mut status, Duration::from_secs(5));
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "durdurma çok yavaş: {:?}",
+            start.elapsed()
+        );
+        assert!(
+            panels.irq_msg.contains("Komut durduruldu") && panels.irq_msg.contains("geri alındı"),
+            "mesaj: {}",
+            panels.irq_msg
+        );
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 2, "çağrılar: {calls:?}");
+        assert_eq!(calls[0][0]["cpus"], "2-3");
+        assert_eq!(calls[1][0]["cpus"], "0-1");
+        drop(calls);
+        let sessions = session::list_sessions().unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].status, SessionStatus::Restored);
+        drop(env);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn close_during_irq_wrapped_apply_requests_cancel_even_before_command_starts() {
+        let mut panels = OyunmoduPanels::new();
+        let cancel = Arc::new(AtomicBool::new(false));
+        panels.irq_rx = Some(mpsc::channel().1);
+        panels.irq_cancel = Some(Arc::clone(&cancel));
+        panels.irq_applying = true;
+        assert!(panels.blocks_close());
+        let mut status = String::new();
+        panels.request_stop_for_close(&mut status);
+        assert!(cancel.load(Ordering::SeqCst));
+        assert!(status.contains("durduruluyor"), "durum: {status}");
+    }
+
+    #[test]
+    fn export_dialog_opens_and_renders_headless() {
+        let mut panels = OyunmoduPanels::new();
+        panels.open_export_dialog(
+            DialogTarget::ExportBenchReport,
+            "tur-rapor.json".to_string(),
+            "{\"a\":1}".to_string(),
+        );
+        assert!(panels.file_dialog.is_open());
+        let ctx = egui::Context::default();
+        let mut status = String::new();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            panels.show_file_dialog(ctx, &mut status);
+        });
+        assert!(panels.file_dialog.is_open());
     }
 }

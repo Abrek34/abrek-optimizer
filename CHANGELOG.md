@@ -1,5 +1,56 @@
 # Değişiklik Günlüğü
 
+## [0.6.1] — GUI komut sarmalama, canlı çıktı, dosya seçici ve kapatma koruması (2027-01-01)
+
+### Eklenenler
+
+- **Yakalanan çıktılı, iptal edilebilir süreç yürütücü** (`src/oyunmodu/procrun.rs`):
+  `run_captured(argv, cancel, tick_interval, on_line, on_tick)` stdout/stderr'i ayrı
+  okuyucu iş parçacıklarıyla satır satır yakalar, çocuğu kendi süreç grubunda
+  (`setpgid`) başlatır, iptalde gruba önce `SIGTERM` sonra 2 saniye içinde
+  sonlanmazsa `SIGKILL` gönderir ve sessiz komutta bile periyodik tick çağrısı yapar.
+  Kabuk yorumu yoktur; root kullanmaz. Birim testleri yakalama, çıkış kodu, süreç
+  grubu iptali, önceden iptal/geçersiz argv ve sessizlikte tick'i kapsar.
+- **Dosya açma/kaydetme penceresi** (`src/ui/file_dialog.rs`): harici bağımlılık
+  olmadan egui içinde dizin gezinme, üst dizin/ev/git, gizli dosyaları gösterme, CSV
+  filtresi (MangoHud CSV seçimi), sembolik bağlantı hedeflerini listeleme ve kaydetme
+  kipinde dosya adı doğrulama. `write_export_file` geçici dosya + `rename` ile atomik
+  yazar; var olan dosya/bağlantı için açık üzerine yazma onayı ister ve hedef dizini
+  doğrular.
+- **GUI — Kıyaslama**: koşu ekleme ve tek log analizi için `Gözat...` CSV seçici;
+  ön/doğrulama raporu için `Raporu dışa aktar...` (metin/JSON, önerilen dosya adı
+  `<tur>-rapor.<uzantı>`).
+- **GUI — Gözlem**: isteğe bağlı gözlemlenecek komut alanı; komut verilirse süre yok
+  sayılır, örnekleme `procrun` tick geri çağrısıyla komut bitene kadar sürer, komut
+  çıktısı canlı gösterilir, `Durdur` komutu sonlandırır ve çıkış kodu rapora işlenir.
+  Rapor `Raporu dışa aktar...` ile dosyaya kaydedilebilir.
+- **GUI — CPU İzolasyonu**: komut çıktısı canlı gösterilir; `Durdur` düğmesi çalışan
+  komut grubunu sonlandırır ve mesaj/geçmiş buna göre güncellenir.
+- **GUI — IRQ Yönlendirme**: uygulama arka plan iş parçacığına taşındı (`pkexec` onayı
+  sırasında arayüz yanıt verir). İsteğe bağlı sarmalanacak komut verilirse değişiklikler
+  komut boyunca etkin kalır; komut normal çıkışta, başlatma hatasında veya
+  `Durdur ve geri al` ile otomatik geri alınır, çıktı canlı gösterilir. Komut yoksa
+  mevcut elle geri alma davranışı korunur. Yeni oturum Oturumlar sekmesinde seçilir ve
+  oturum durumu yenilenir.
+- **GUI — Oturumlar**: root geri alma arka plan iş parçacığına taşındı; `pkexec` onayı
+  sırasında arayüz yanıt verir, ilerleme göstergesi ve durum mesajı gösterilir.
+- **Kapatma koruması**: root işlemi, oturum geri alma veya sarmalanan komut sürerken
+  pencere kapatma isteği `CancelClose` ile ertelenir; çalışan komutlara durma isteği
+  gönderilir ve geri alma tamamlanınca kapatma yeniden denenebilir.
+- Yeni arayüz metinleri için Türkçe/İngilizce sözlük girdileri eklendi; sürüm 0.6.1.
+
+### Testler
+
+- `ui::file_dialog` testleri: atomik yazma ve üzerine yazma koruması, CSV filtresi ve
+  sembolik bağlantı listeleme, dosya adı temizleme/doğrulama.
+- `ui::oyunmodu_panels` testleri: sahte runner ile arka plan oturum geri alma;
+  sarmalanmış gözlem komutunun yakalanan çıktısı ve çıkış kodu (süre alanı geçersizken
+  bile); izolasyon canlı çıktısı, `Durdur` ve kapatma isteğiyle süreç grubu
+  sonlandırma; sarmalanmış IRQ komutunun normal çıkışta ve iptalde otomatik geri
+  alınması (uygulama + geri alma işlemleri ve oturum durumu doğrulanır); kapatma
+  sırasında IRQ uygulamasının iptal işaretlenmesi; dışa aktarma penceresinin başsız
+  çizimi.
+
 ## [0.6.0] — P0 düzeltmeleri + oyunmodu 1., 2., 4., 5. ve 6. aşamalar (2027-01-01)
 
 ### Eklenenler

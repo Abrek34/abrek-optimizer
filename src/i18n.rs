@@ -927,6 +927,208 @@ fn en_map() -> &'static HashMap<String, String> {
         m.insert("hat uygulandı".to_string(), "lines applied".to_string());
         m.insert("oturum".to_string(), "session".to_string());
         m.insert("Geri alma".to_string(), "Rollback".to_string());
+
+        // Dosya seçici ve arka plan/komut sarmalama güncellemeleri
+        m.insert(
+            "Arka plan işlemi durduruluyor; geri alma tamamlanınca pencereyi kapatabilirsiniz.".to_string(),
+            "Background operation is stopping; you can close the window once rollback completes.".to_string(),
+        );
+        m.insert(
+            "Arka plan işlemi sürüyor; tamamlanmasını bekleyin.".to_string(),
+            "A background operation is in progress; wait for it to finish.".to_string(),
+        );
+        m.insert(
+            "Bir dosyaya tıklayın.".to_string(),
+            "Click a file.".to_string(),
+        );
+        m.insert(
+            "Bu dizinde öğe yok.".to_string(),
+            "No items in this directory.".to_string(),
+        );
+        m.insert(
+            "Bu dosya zaten var; üzerine yazmak için onaylayın.".to_string(),
+            "This file already exists; confirm to overwrite.".to_string(),
+        );
+        m.insert(
+            "Dizin bulunamadı:".to_string(),
+            "Directory not found:".to_string(),
+        );
+        m.insert(
+            "Dizin okunamadı".to_string(),
+            "Directory could not be read".to_string(),
+        );
+        m.insert(
+            "Dizin okunamadı:".to_string(),
+            "Directory could not be read:".to_string(),
+        );
+        m.insert(
+            "Dosya adı:".to_string(),
+            "File name:".to_string(),
+        );
+        m.insert(
+            "Ev".to_string(),
+            "Home".to_string(),
+        );
+        m.insert(
+            "Geçersiz dosya adı (yol ayırıcı içeremez).".to_string(),
+            "Invalid file name (cannot contain path separators).".to_string(),
+        );
+        m.insert(
+            "Git".to_string(),
+            "Go".to_string(),
+        );
+        m.insert(
+            "Kaydet".to_string(),
+            "Save".to_string(),
+        );
+        m.insert(
+            "Liste çok uzun; yalnızca ilk 500 dizin/dosya gösteriliyor.".to_string(),
+            "The list is too long; only the first 500 directories/files are shown.".to_string(),
+        );
+        m.insert(
+            "Raporu dışa aktar".to_string(),
+            "Export report".to_string(),
+        );
+        m.insert(
+            "MangoHud CSV dosyası seç".to_string(),
+            "Select MangoHud CSV file".to_string(),
+        );
+        m.insert(
+            "Gizli dosyaları göster".to_string(),
+            "Show hidden files".to_string(),
+        );
+        m.insert(
+            "Tüm dosyaları göster (CSV dışı dahil)".to_string(),
+            "Show all files (including non-CSV)".to_string(),
+        );
+        m.insert(
+            "Üst dizin".to_string(),
+            "Parent directory".to_string(),
+        );
+        m.insert(
+            "Üzerine yaz".to_string(),
+            "Overwrite".to_string(),
+        );
+        m.insert(
+            "Dikkat: Uygulama root yetkisiyle /proc/irq/<N>/smp_affinity_list dosyalarını geçici olarak değiştirir. Eski CPU listeleri oturum kaydına yazılır; kalıcı ayar yapılmaz. Komut sarmalanmadığı için değişiklikler siz geri alana kadar etkin kalır. Geri alma: Oturumlar sekmesi veya `oyunmodu geri-al --oturum <ID> --uygula`.".to_string(),
+            "Warning: Applying temporarily changes /proc/irq/<N>/smp_affinity_list files with root privileges. Old CPU lists are saved to a session record; no permanent setting is made. Because no command is wrapped, changes remain active until you restore them. Rollback: Sessions tab or `oyunmodu geri-al --oturum <ID> --uygula`.".to_string(),
+        );
+        m.insert(
+            "Dikkat: Uygulama root yetkisiyle /proc/irq/<N>/smp_affinity_list dosyalarını geçici olarak değiştirir. Eski CPU listeleri oturum kaydına yazılır; kalıcı ayar yapılmaz. Komut çalışırken değişiklikler etkindir; çıkışta otomatik geri alınır. Root onayı için pkexec istenebilir.".to_string(),
+            "Warning: Applying temporarily changes /proc/irq/<N>/smp_affinity_list files with root privileges. Old CPU lists are saved to a session record; no permanent setting is made. Changes remain active while the command runs and are automatically rolled back on exit. pkexec may be requested for root authorization.".to_string(),
+        );
+        m.insert(
+            "Durdur ve geri al".to_string(),
+            "Stop and roll back".to_string(),
+        );
+        m.insert(
+            "Geri alma sürüyor (root onayı istenebilir)".to_string(),
+            "Rollback in progress (root authorization may be requested)".to_string(),
+        );
+        m.insert(
+            "Geri alma sürüyor (root onayı istenebilir)...".to_string(),
+            "Rollback in progress (root authorization may be requested)...".to_string(),
+        );
+        m.insert(
+            "Geri alma sürüyor...".to_string(),
+            "Rollback in progress...".to_string(),
+        );
+        m.insert(
+            "Gözlemlenecek komut (boş = süreli):".to_string(),
+            "Command to monitor (empty = timed):".to_string(),
+        );
+        m.insert(
+            "IRQ değişiklikleri uygulanıyor (root onayı istenebilir)".to_string(),
+            "Applying IRQ changes (root authorization may be requested)".to_string(),
+        );
+        m.insert(
+            "IRQ değişiklikleri uygulanıyor (root onayı istenebilir)...".to_string(),
+            "Applying IRQ changes (root authorization may be requested)...".to_string(),
+        );
+        m.insert(
+            "IRQ işlemi sürüyor...".to_string(),
+            "IRQ operation in progress...".to_string(),
+        );
+        m.insert(
+            "Komut başlatılamadı".to_string(),
+            "Command could not be started".to_string(),
+        );
+        m.insert(
+            "Komut durduruldu".to_string(),
+            "Command stopped".to_string(),
+        );
+        m.insert(
+            "Komut gözleniyor".to_string(),
+            "Monitoring command".to_string(),
+        );
+        m.insert(
+            "Komut normal kullanıcı olarak çalışır; systemd-run kapsamı komut bitince kalkar. Çıktı aşağıda canlı gösterilir; Durdur komut grubunu sonlandırır.".to_string(),
+            "The command runs as a normal user; the systemd-run scope disappears when it exits. Output is shown live below; Stop terminates the command group.".to_string(),
+        );
+        m.insert(
+            "Komut tamamlandı".to_string(),
+            "Command completed".to_string(),
+        );
+        m.insert(
+            "Komut verilirse IRQ değişiklikleri komut boyunca geçerli olur; komut normal çıkışta, hata durumunda veya Durdur ile otomatik geri alınır. Komut çıktısı aşağıda canlı gösterilir.".to_string(),
+            "If a command is given, IRQ changes remain active for the duration of the command and are automatically rolled back on normal exit, on error, or when stopped. Command output is shown live below.".to_string(),
+        );
+        m.insert(
+            "Komut yazılırsa süre alanı yok sayılır; gözlem komut bitince sonlanır. Komut çıktısı canlı gösterilir ve Durdur komutu sonlandırır.".to_string(),
+            "If a command is entered, the duration field is ignored and monitoring ends when the command exits. Command output is shown live and Stop terminates the command.".to_string(),
+        );
+        m.insert(
+            "Komut çalışıyor; çıkışta otomatik geri alınacak...".to_string(),
+            "Command is running; it will be rolled back automatically on exit...".to_string(),
+        );
+        m.insert(
+            "Komut çıktısı".to_string(),
+            "Command output".to_string(),
+        );
+        m.insert(
+            "Komut çıktısı bekleniyor...".to_string(),
+            "Waiting for command output...".to_string(),
+        );
+        m.insert(
+            "Raporu dışa aktar...".to_string(),
+            "Export report...".to_string(),
+        );
+        m.insert(
+            "Sarmalanacak komut (isteğe bağlı; boş = elle geri al):".to_string(),
+            "Command to wrap (optional; empty = manual rollback):".to_string(),
+        );
+        m.insert(
+            "geri alınamadı".to_string(),
+            "could not be restored".to_string(),
+        );
+        m.insert(
+            "komut bitince durur".to_string(),
+            "stops when the command exits".to_string(),
+        );
+        m.insert(
+            "komut sonlandırılıp değişiklikler geri alınacak".to_string(),
+            "the command will be terminated and changes rolled back".to_string(),
+        );
+        m.insert(
+            "komut çalışıyor".to_string(),
+            "command is running".to_string(),
+        );
+        m.insert(
+            "komut çıkış kodu".to_string(),
+            "command exit code".to_string(),
+        );
+        m.insert(
+            "çıkış kodu".to_string(),
+            "exit code".to_string(),
+        );
+        m.insert(
+            "İzolasyon komutu boş.".to_string(),
+            "Isolation command is empty.".to_string(),
+        );
+        m.insert(
+            "İzole komut durduruldu".to_string(),
+            "Isolated command stopped".to_string(),
+        );
         m
     })
 }

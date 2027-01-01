@@ -5,7 +5,7 @@ aracının Rust portu. Orijinal Python/PySide6 **Abrek Optimizer v0.5.1** sürü
 davranışını ve sekme yapısını `eframe/egui` tabanlı Rust uygulaması ve ölçüm tabanlı
 `oyunmodu` komut satırı aracıyla sunar.
 
-- Sürüm: **0.6.0** (`Cargo.toml`)
+- Sürüm: **0.6.1** (`Cargo.toml`)
 - Lisans: GPL-3.0-or-later (`LICENSE`)
 - Platform: Linux (X11 veya Wayland)
 - Arayüz dili: Türkçe / İngilizce (uygulama içinden değiştirilebilir)
@@ -30,9 +30,11 @@ davranışını ve sekme yapısını `eframe/egui` tabanlı Rust uygulaması ve 
   (0. aşama keşif raporu; topoloji, SMT/P-E/X3D, GPU/IRQ, cgroup v2, sched_ext,
   GameMode/MangoHud, CPU-GPU darboğaz ölçüm planı), **Kıyaslama** (1. aşama turları,
   koşu ekleme, doğrulamalı rapor, tek log analizi), **Gözlem** (4. aşama salt okunur
-  örnekleme), **Oturumlar** (2. aşama kayıtları ve onaylı root geri alma),
-  **CPU İzolasyonu** (5. aşama plan + geçici systemd kapsamı) ve **IRQ Yönlendirme**
-  (6. aşama plan + onaylı root uygulaması).
+  örnekleme; süreli veya isteğe bağlı sarmalanan komutla canlı çıktı ve Durdur),
+  **Oturumlar** (2. aşama kayıtları ve onaylı root geri alma), **CPU İzolasyonu**
+  (5. aşama plan + geçici systemd kapsamı; canlı çıktı ve Durdur) ve
+  **IRQ Yönlendirme** (6. aşama plan + onaylı root uygulaması; isteğe bağlı
+  sarmalanan komutla otomatik geri alma).
 - **Oyunlar**: 10 küratörlü oyun profili (`assets/games.json` olarak gömülü), Steam
   kütüphanesi taraması, oyun bazlı tweak/grafik ayarları, shader önbelleği analizi,
   başlatma seçenekleri oluşturucu ve doğrulayıcı.
@@ -318,19 +320,36 @@ kullanılabilir:
 
 - **Kıyaslama**: turları listeler, yeni tur başlatır, temel/aday koşusu ekler, ön veya
   doğrulama raporunu üretir (metin/JSON, nihai karar ve gerekçeler) ve tek log analizi
-  yapar. Tur/rapor/analiz işleri arka plan iş parçacığındadır; arayüz bloklanmaz.
+  yapar. MangoHud CSV yolu için `Gözat...` dosya seçici (CSV filtresi, dizin gezinme,
+  gizli dosyaları gösterme) ve rapor için `Raporu dışa aktar...` (JSON/metin; atomik
+  yazma, var olan dosya için açık üzerine yazma onayı) bulunur. Tur/rapor/analiz işleri
+  arka plan iş parçacığındadır; arayüz bloklanmaz.
 - **Gözlem**: aralık, süre, etiket ve arşivleme seçenekleriyle salt okunur örnekleme;
-  `Durdur` iptali, ilerleme sayacı ve metin/JSON raporu. Sarmalanan komutla gözlem
-  yalnızca CLI'de (`oyunmodu olc -- <komut>`) desteklenir.
+  isteğe bağlı **gözlemlenecek komut** alanı doldurulursa süre yok sayılır, komut
+  yakalanan stdout/stderr çıktısıyla çalıştırılır ve örnekleme komut bitene kadar
+  sürer. Komut çıktısı canlı gösterilir, `Durdur` süreç grubunu sonlandırır (SIGTERM,
+  2 saniye içinde sonlanmazsa SIGKILL) ve çıkış kodu rapora yazılır. İlerleme sayacı,
+  metin/JSON rapor görünümü ve `Raporu dışa aktar...` düğmesi vardır.
 - **Oturumlar**: oturum listesi/ayrıntısı, etkin durum ve değişiklikler; root geri alma
-  yalnızca onay kutusu işaretlenip `privops` çağrıldıktan sonra yapılır (geçmişe yazılır).
+  yalnızca onay kutusu işaretlenip `privops` çağrıldıktan sonra yapılır (geçmişe
+  yazılır). Geri alma arka plan iş parçacığında çalışır; `pkexec` onayı sırasında
+  arayüz yanıt vermeye devam eder ve ilerleme göstergesi gösterilir.
 - **CPU İzolasyonu**: CPU listesi ve komut satırı (tırnak/kaçış desteği, kabuk yok) ile
   plan oluşturur; uygulanabilirse komutu geçici `systemd-run --user --scope` kapsamında
-  arka planda çalıştırır ve çıkış kodunu gösterir.
+  arka planda çalıştırır, stdout/stderr çıktısını canlı gösterir ve çıkış kodunu yazar.
+  `Durdur` komut grubunu sonlandırır; kapsam komut bitince kalkar.
 - **IRQ Yönlendirme**: GPU veya belirli IRQ seçimiyle salt okunur plan; uygulama kartı
   root uyarısını, hedef/seçili hat özetini ve geri alma komutunu gösterir. Uygulama
-  yalnızca onay kutusuyla yapılır, oturum kaydedilir ve `irq_affinity` işlemleri yazılır.
-  GUI'de komut sarmalanmadığı için değişiklikler oturum geri alınana kadar etkin kalır.
+  yalnızca onay kutusuyla ve arka plan iş parçacığında yapılır; oturum kaydedilir ve
+  `irq_affinity` işlemleri yazılır. İsteğe bağlı **sarmalanacak komut** verilirse
+  değişiklikler komut boyunca etkin kalır; komut normal çıkışta, başlatma hatasında veya
+  `Durdur ve geri al` ile otomatik geri alınır, komut çıktısı canlı gösterilir. Komut
+  boş bırakılırsa değişiklikler Oturumlar sekmesinden geri alınana kadar etkin kalır.
+- **Kapatma koruması**: root işlemi, oturum geri alma veya sarmalanan komut sürerken
+  pencere kapatma isteği ertelenir; çalışan komutlara durma isteği gönderilir ve
+  otomatik geri alma tamamlanınca pencere kapatılabilir. Süreç zorla sonlandırılırsa
+  (`SIGKILL`) oturum sahipsiz kalır; Oturumlar sekmesinden veya
+  `oyunmodu geri-al --oturum <kimlik> --uygula` ile geri alınır.
 
 ## Ayrıcalıklı İşlem Modeli (privhelper)
 
@@ -426,9 +445,16 @@ bash scripts/check.sh         # kabuk sözdizimi + fmt + clippy + test + Python 
   `SIGTERM`/`SIGINT`/`SIGHUP` sinyallerinde çocuğun sonlandığını, geri almanın tam bir
   kez çalıştığını ve sarmalayıcının sinyalle/`128+sinyal` ile çıktığını doğrular;
   `monitor`
-  testleri örnek/özet/arşiv biçimini; GUI panel testi gerçek pencere açmadan egui
-  `Context` ile beş paneli çizer, fikstür oturumu listeler, gözlem iş parçacığını
-  çalıştırıp arşivi geçici durum dizininde doğrular; `isolate` testleri CPU bölümleme, systemd sürüm
+  testleri örnek/özet/arşiv biçimini; `procrun` testleri stdout/stderr yakalama, çıkış
+  kodu, süreç grubu iptali (SIGTERM/SIGKILL), önceden iptal ve sessiz komutta düzenli
+  tick çağrısını; GUI panel testleri gerçek pencere açmadan egui `Context` ile beş
+  paneli çizmeyi, fikstür oturumu listeleme ve gözlem arşivini, sahte runner ile arka
+  plan oturum geri almayı, sarmalanmış gözlem komutunun çıktı/çıkış kodunu, izolasyon
+  canlı çıktısı ve `Durdur` ile süreç grubu sonlandırmayı, sarmalanmış IRQ komutunun
+  normal çıkışta ve iptalde otomatik geri alınmasını, kapatma korumasını ve dosya
+  penceresinin başsız çizimini doğrular; `file_dialog` testleri atomik dışa aktarmayı,
+  üzerine yazma korumasını, CSV filtresi/sembolik bağlantı listelemeyi ve dosya adı
+  doğrulamasını sınar; `isolate` testleri CPU bölümleme, systemd sürüm
   ayrıştırma ve kapsam argv'sini geçici durum dizinlerinde (`ABREK_STATE_DIR`) sınar;
   testler sistem ayarı değiştirmez ve gerçek root çağırmaz.
 - `tests/test_privhelper.py`: `assets/privhelper.py` içindeki `irq_affinity` doğrulayıcı
