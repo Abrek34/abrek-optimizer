@@ -1,0 +1,1823 @@
+[
+  {
+    "id": "cs2",
+    "name": "Counter-Strike 2",
+    "steam_appid": 730,
+    "mode": "native",
+    "accent": "#f59e0b",
+    "summary": "Source 2 motoru, Linux'ta yerel sürüm. Rekabetçi FPS için hedef en düşük girdi gecikmesi ve kararlı kare süresi (frametime). Yerel çalıştırın; Proton'a zorlamayın.",
+    "tags": [
+      "fps",
+      "rekabetçi",
+      "multiplayer"
+    ],
+    "tweak_ids": [
+      "cpu_performance",
+      "epp_performance",
+      "scx_bpfland",
+      "bbr",
+      "kwin_tearing",
+      "gamemode",
+      "mangohud",
+      "game_performance",
+      "shader_cache_size",
+      "nvidia_max_perf",
+      "amd_gpu_perf"
+    ],
+    "launch": {
+      "env": [
+        [
+          "SDL_VIDEODRIVER",
+          "wayland"
+        ]
+      ],
+      "wrappers": [
+        "gamemoderun"
+      ],
+      "game_args": [
+        "-nojoy",
+        "-novid",
+        "-console",
+        "+fps_max",
+        "0"
+      ],
+      "gamescope_args": [
+        "-f"
+      ],
+      "abrek_wrap": false
+    },
+    "launch_presets": [
+      {
+        "label": "CachyOS game-performance + MangoHud",
+        "description": "game-performance PPD'yi performance yapar; MangoHud frametime grafiği açar.",
+        "options": "game-performance mangohud %command% -nojoy -novid -console +fps_max 0"
+      },
+      {
+        "label": "AMD: -noreflex ile",
+        "description": "AMD kartlarda gölgelendirici önbelleği stutter'ını azaltabilir.",
+        "options": "SDL_VIDEODRIVER=wayland gamemoderun %command% -nojoy -novid -console -noreflex +fps_max 0"
+      },
+      {
+        "label": "4:3 Stretch (gamescope, 1280x960 → 1920x1080)",
+        "description": "Rakip modeli geniş görünür. Kendi çözünürlüklerinizi -w/-h/-W/-H ile değiştirin.",
+        "options": "gamemoderun gamescope -w 1280 -h 960 -W 1920 -H 1080 -f -S stretch --force-grab-cursor -- %command% -nojoy -novid -console"
+      },
+      {
+        "label": "MangoHud + gamescope",
+        "description": "MangoHud gamescope içine --mangoapp ile enjekte edilir; en düşük gecikmeli tam ekran.",
+        "options": "SDL_VIDEODRIVER=wayland gamemoderun gamescope -f --mangoapp -- %command% -nojoy -novid -console +fps_max 0"
+      },
+      {
+        "label": "Overlay'siz (LD_PRELOAD temiz)",
+        "description": "Steam/Discord overlay'i devre dışı kalır; bazı sistemlerde stutter azalır.",
+        "options": "LD_PRELOAD=\"\" SDL_VIDEODRIVER=wayland gamemoderun %command% -nojoy -novid -console +fps_max 0"
+      },
+      {
+        "label": "X11 oturumu (Wayland sorunları için)",
+        "description": "Wayland'de fare/alt-tab sorunu yaşarsanız SDL_VIDEODRIVER'ı kaldırın.",
+        "options": "gamemoderun %command% -nojoy -novid -console +fps_max 0"
+      }
+    ],
+    "graphics": [
+      {
+        "setting": "Gelişmiş Video — Boost Player Contrast",
+        "value": "Açık",
+        "why": "Rakip siluetleri daha okunur; FPS maliyeti yok.",
+        "tier": "all"
+      },
+      {
+        "setting": "Dikey Eşitleme (V-Sync)",
+        "value": "Kapalı",
+        "why": "Girdi gecikmesini düşürür; yırtılma için KWin AllowTearing + VRR kullanın.",
+        "tier": "all"
+      },
+      {
+        "setting": "NVIDIA Reflex Low Latency",
+        "value": "Enabled + Boost (AMD: Anti-Lag 2 / Açık)",
+        "why": "GPU kuyruğunu kısaltır; rekabette en etkili gecikme ayarlarından biri.",
+        "tier": "all"
+      },
+      {
+        "setting": "MSAA",
+        "value": "Kapalı (veya 2x MSAA)",
+        "why": "Rekabette netlik için kapalı; kenar yumuşatma için CMAA2 kullanın.",
+        "tier": "all"
+      },
+      {
+        "setting": "Global Shadow Quality",
+        "value": "Orta",
+        "why": "Yüksek gölgeler GPU'yu gereksiz yorar; Orta rekabette yeterli.",
+        "tier": "all"
+      },
+      {
+        "setting": "Dynamic Shadows",
+        "value": "Tümü (FPS düşükse Güneş)",
+        "why": "Rakip gölgelerini görmek avantaj sağlar; darboğazda 'Güneş'e alın.",
+        "tier": "all"
+      },
+      {
+        "setting": "Model / Texture Detail",
+        "value": "Düşük",
+        "why": "Uzağı görmeyi etkilemeden GPU yükünü azaltır.",
+        "tier": "all"
+      },
+      {
+        "setting": "Texture Filtering",
+        "value": "Bilinear",
+        "why": "Hafif ve yeterli; Anisotropic ek maliyet getirir.",
+        "tier": "all"
+      },
+      {
+        "setting": "Shader Detail",
+        "value": "Düşük",
+        "why": "Gölgelendirici yükünü ve FPS dalgalanmasını azaltır.",
+        "tier": "all"
+      },
+      {
+        "setting": "Particle Detail",
+        "value": "Düşük",
+        "why": "Sis/duman içinde FPS düşüşünü engeller.",
+        "tier": "all"
+      },
+      {
+        "setting": "Ambient Occlusion",
+        "value": "Kapalı",
+        "why": "Görsel etki küçük, GPU maliyeti yüksek.",
+        "tier": "all"
+      },
+      {
+        "setting": "HDR",
+        "value": "Performans (veya Kalite)",
+        "why": "Performans modu daha düşük gecikme verir.",
+        "tier": "all"
+      },
+      {
+        "setting": "FidelityFX Super Resolution",
+        "value": "Kapalı (veya Dengeli)",
+        "why": "Rekabette doğal çözünürlük tercih edilir; düşük GPU'da Dengeli kullanın.",
+        "tier": "all"
+      },
+      {
+        "setting": "FPS_MAX",
+        "value": "0 (sınırsız) veya 400",
+        "why": "Yüksek ve sabit FPS. Maç içinde değiştirilemez (Ağustos 2025'ten beri); başlatma seçeneğine ekleyin.",
+        "tier": "all"
+      }
+    ],
+    "tips": [
+      "CS2 Linux'ta yereldir; Steam → Özellikler → Uyumluluk'ta Proton zorlamayın — performans kaybı olur.",
+      "4:3 stretched için gamescope reçetesi hazır; alternatif olarak sürücü panelinden GPU ölçekleme açılabilir.",
+      "AMD'de -noreflex gölgelendirici stutter'ını azaltabilir; NVIDIA'da Reflex açık kalsın.",
+      "MangoHud'da frametime grafiğini açın: mikro-stutter'ları en net gösteren ölçüttür.",
+      "Rekabetçi oyunda 'game-performance' veya 'gamemoderun'dan birini kullanın; ikisini birlikte eklemek gereksizdir."
+    ],
+    "known_issues": [
+      "Ağustos 2025'ten beri fps_max maç içinde değiştirilemiyor; başlatma seçeneklerine eklenmeli.",
+      "Wayland'de fare yakalama/ivme sorunları görülebilir: SDL_VIDEODRIVER=wayland ekleyin ya da kaldırıp X11 deneyin."
+    ],
+    "proton_notes": "Proton gerekmez. CS2'nin yerel Linux sürümü kullanılmalıdır; Proton'a zorlamak önerilmez.",
+    "cache_extra": [],
+    "sources": [
+      [
+        "Steam — Counter-Strike 2",
+        "https://store.steampowered.com/app/730/"
+      ],
+      [
+        "ProtonDB — CS2",
+        "https://www.protondb.com/app/730"
+      ],
+      [
+        "CSDB.gg — CS2 ayarları",
+        "https://csdb.gg/"
+      ],
+      [
+        "launchoptions.dev",
+        "https://www.launchoptions.dev/"
+      ],
+      [
+        "Arch Wiki — Gaming",
+        "https://wiki.archlinux.org/title/Gaming"
+      ]
+    ]
+  },
+  {
+    "id": "hogwarts-legacy",
+    "name": "Hogwarts Legacy",
+    "steam_appid": 990080,
+    "mode": "proton",
+    "accent": "#a78bfa",
+    "summary": "Unreal Engine 4 + DX12; Proton'da VKD3D yükü ağır. Uzun oturumlarda harita geçişi çökmeleri (vm.max_map_count) ve shader stutter'ı en bilinen sorunlardır.",
+    "tags": [
+      "rpg",
+      "açık dünya",
+      "dx12"
+    ],
+    "tweak_ids": [
+      "max_map_count",
+      "cpu_performance",
+      "epp_performance",
+      "bbr",
+      "zram",
+      "swappiness",
+      "thp_madvise",
+      "kwin_tearing",
+      "gamemode",
+      "mangohud",
+      "shader_cache_size",
+      "nvidia_max_perf",
+      "amd_gpu_perf",
+      "pipewire_rt",
+      "proton_cachyos"
+    ],
+    "launch": {
+      "env": [
+        [
+          "PROTON_ENABLE_WAYLAND",
+          "1"
+        ]
+      ],
+      "wrappers": [
+        "gamemoderun"
+      ],
+      "game_args": [],
+      "gamescope_args": [
+        "-f"
+      ],
+      "abrek_wrap": false
+    },
+    "launch_presets": [
+      {
+        "label": "VKD3D pipeline cache + GameMode",
+        "description": "Pipeline kütüphanesini diske önbellekler; ilk bölgelerden sonra stutter azalır.",
+        "options": "VKD3D_CONFIG=pipeline_library_app_cache PROTON_ENABLE_WAYLAND=1 gamemoderun mangohud %command%"
+      },
+      {
+        "label": "Proton 11 stutter düzeltmesi (NTSync kapalı)",
+        "description": "Yeni Proton'larda NTSync bazı sistemlerde stutter yapıyor; kapatarak deneyin.",
+        "options": "PROTON_NO_NTSYNC=1 PROTON_ENABLE_WAYLAND=1 gamemoderun %command%"
+      },
+      {
+        "label": "X11 (Wayland siyah ekran/çökme)",
+        "description": "Wayland'de sorun yaşarsanız Wayland bayrağını kaldırıp X11 ile başlatın.",
+        "options": "SDL_VIDEODRIVER=x11 gamemoderun %command%"
+      },
+      {
+        "label": "MangoHud + VKD3D cache",
+        "description": "FPS/frametime izleme ile birlikte pipeline önbelleği.",
+        "options": "PROTON_ENABLE_WAYLAND=1 VKD3D_CONFIG=pipeline_library_app_cache gamemoderun mangohud %command%"
+      }
+    ],
+    "graphics": [
+      {
+        "setting": "Yükseltme (Upscaler)",
+        "value": "DLSS / FSR 2 — Kalite",
+        "why": "Kalite modu native'e yakın görüntü verir; ağır sahnelerde FPS'i korur.",
+        "tier": "all"
+      },
+      {
+        "setting": "Frame Generation",
+        "value": "Kapalı (60 FPS altında) / Açık (60+ Hz)",
+        "why": "Taban FPS düşükken kare üretimi gecikmeyi artırır.",
+        "tier": "all"
+      },
+      {
+        "setting": "Dikey Eşitleme (V-Sync)",
+        "value": "Kapalı",
+        "why": "Gecikmeyi düşürür; VRR + KWin AllowTearing tercih edin.",
+        "tier": "all"
+      },
+      {
+        "setting": "Ray Tracing",
+        "value": "Kapalı",
+        "why": "Proton/VKD3D'de RT maliyeti çok yüksek; kare hızını yarıya indirebilir.",
+        "tier": "all"
+      },
+      {
+        "setting": "Doku Kalitesi",
+        "value": "Orta",
+        "why": "6 GB VRAM'de takılmayı önler.",
+        "tier": "low"
+      },
+      {
+        "setting": "Doku Kalitesi",
+        "value": "Yüksek",
+        "why": "8 GB VRAM için dengeli.",
+        "tier": "mid"
+      },
+      {
+        "setting": "Doku Kalitesi",
+        "value": "Ultra",
+        "why": "12 GB+ VRAM'de net fark yaratır.",
+        "tier": "high"
+      },
+      {
+        "setting": "Gölgeler",
+        "value": "Orta",
+        "why": "Düşük-Orta arası görsel fark az; GPU kazancı yüksek.",
+        "tier": "low"
+      },
+      {
+        "setting": "Gölgeler",
+        "value": "Yüksek",
+        "why": "Orta-Yüksek arası dengeli.",
+        "tier": "mid"
+      },
+      {
+        "setting": "Gölgeler",
+        "value": "Yüksek",
+        "why": "12 GB+ VRAM'de rahat.",
+        "tier": "high"
+      },
+      {
+        "setting": "Efektler (Effects)",
+        "value": "Yüksek",
+        "why": "Büyü efektleri oynanışı etkiler; Ultra'dan farkı küçük.",
+        "tier": "all"
+      },
+      {
+        "setting": "Saç (Hair)",
+        "value": "Kapalı",
+        "why": "Proton'da ek gölgelendirici derlemesi ve stutter kaynağı.",
+        "tier": "all"
+      },
+      {
+        "setting": "Son İşlem (Post Process)",
+        "value": "Orta",
+        "why": "6 GB VRAM için.",
+        "tier": "low"
+      },
+      {
+        "setting": "Son İşlem (Post Process)",
+        "value": "Yüksek",
+        "why": "8 GB ve üzeri için.",
+        "tier": "mid"
+      },
+      {
+        "setting": "Son İşlem (Post Process)",
+        "value": "Yüksek",
+        "why": "12 GB+ için.",
+        "tier": "high"
+      },
+      {
+        "setting": "Gökyüzü Kalitesi",
+        "value": "Orta",
+        "why": "Bulut/atmosfer maliyetini azaltır.",
+        "tier": "low"
+      },
+      {
+        "setting": "Gökyüzü Kalitesi",
+        "value": "Yüksek",
+        "why": "Dengeli görüntü.",
+        "tier": "mid"
+      },
+      {
+        "setting": "Gökyüzü Kalitesi",
+        "value": "Yüksek",
+        "why": "12 GB+ için.",
+        "tier": "high"
+      },
+      {
+        "setting": "Bitki Örtüsü Kalitesi",
+        "value": "Orta",
+        "why": "Açık dünyada GPU yükünü azaltır.",
+        "tier": "low"
+      },
+      {
+        "setting": "Bitki Örtüsü Kalitesi",
+        "value": "Yüksek",
+        "why": "Dengeli.",
+        "tier": "mid"
+      },
+      {
+        "setting": "Bitki Örtüsü Kalitesi",
+        "value": "Yüksek",
+        "why": "12 GB+ için.",
+        "tier": "high"
+      },
+      {
+        "setting": "Görüş Mesafesi",
+        "value": "Orta",
+        "why": "6 GB VRAM için.",
+        "tier": "low"
+      },
+      {
+        "setting": "Görüş Mesafesi",
+        "value": "Yüksek",
+        "why": "8 GB ve üzeri için.",
+        "tier": "mid"
+      },
+      {
+        "setting": "Görüş Mesafesi",
+        "value": "Yüksek",
+        "why": "12 GB+ için.",
+        "tier": "high"
+      },
+      {
+        "setting": "Nüfus Yoğunluğu",
+        "value": "Orta",
+        "why": "Hogsmeade ve Büyük Salon'da CPU yükünü azaltır.",
+        "tier": "all"
+      },
+      {
+        "setting": "Çözünürlük Ölçeği",
+        "value": "%100",
+        "why": "Upscaler açıkken ayrıca düşürmeyin; görüntü bozulur.",
+        "tier": "all"
+      },
+      {
+        "setting": "Hareket Bulanıklığı (Motion Blur)",
+        "value": "Kapalı",
+        "why": "Görüntü netliği + hafif GPU kazancı.",
+        "tier": "all"
+      }
+    ],
+    "tips": [
+      "vm.max_map_count=1048576 olmadan uzun oturum sonrası harita geçişlerinde çökme (Proton #6510) görülür; bu sekmedeki tweak'i uygulayın.",
+      "'Shader önbelleğini temizle' butonu hem steamapps/shadercache/990080 hem de ProgramData/Hogwarts Legacy altındaki *.ushaderprecache dosyalarını siler.",
+      "Proton-CachyOS / Proton GE önerilir. Proton 11'de NTSync stutter yaparsa PROTON_NO_NTSYNC=1 deneyin veya Proton 10 kullanın.",
+      "Wayland'de PROTON_ENABLE_WAYLAND=1 genelde daha akıcıdır; siyah ekran/çökmede kaldırın.",
+      "İlk açılışta shader derlemesi sırasında bekleyin; oyunu kapatıp açmak derlemeyi baştan başlatır."
+    ],
+    "known_issues": [
+      "vm.max_map_count düşükse fast-travel ve harita geçişlerinde crash (ValveSoftware/Proton #6510).",
+      "Proton güncellemesi sonrası eski shader önbelleği uyumsuz kalıp stutter yapabilir; önbelleği temizleyin.",
+      "Ray Tracing açıkken VKD3D bazı sahnelerde çökebilir veya aşırı yavaşlar."
+    ],
+    "proton_notes": "Proton-CachyOS (önerilen) / GE-Proton / Proton 10 / Experimental. VKD3D-PROTON kullanır; VKD3D_CONFIG=pipeline_library_app_cache desteklenir. 32-bit kütüphane gerekmez.",
+    "cache_extra": [
+      [
+        "compatdata/{appid}/pfx/drive_c/ProgramData/Hogwarts Legacy",
+        "*.ushaderprecache"
+      ]
+    ],
+    "sources": [
+      [
+        "Proton GitHub #6510 — Hogwarts Legacy crash",
+        "https://github.com/ValveSoftware/Proton/issues/6510"
+      ],
+      [
+        "ProtonDB — Hogwarts Legacy",
+        "https://www.protondb.com/app/990080"
+      ],
+      [
+        "PCGamingWiki — Hogwarts Legacy",
+        "https://www.pcgamingwiki.com/wiki/Hogwarts_Legacy"
+      ],
+      [
+        "Steam — Hogwarts Legacy",
+        "https://store.steampowered.com/app/990080/"
+      ]
+    ]
+  },
+  {
+    "id": "cyberpunk-2077",
+    "name": "Cyberpunk 2077",
+    "steam_appid": 1091500,
+    "mode": "proton",
+    "accent": "#facc15",
+    "summary": "DX12 + VKD3D-Proton. Red Engine ağır; upscaler, kalabalık yoğunluğu ve Ray Tracing kapalı tutmak FPS'i belirler. --launcher-skip ile doğrudan oyuna girin.",
+    "tags": [
+      "rpg",
+      "açık dünya",
+      "dx12",
+      "ray tracing"
+    ],
+    "tweak_ids": [
+      "cpu_performance",
+      "epp_performance",
+      "scx_bpfland",
+      "bbr",
+      "zram",
+      "swappiness",
+      "max_map_count",
+      "thp_madvise",
+      "kwin_tearing",
+      "gamemode",
+      "mangohud",
+      "game_performance",
+      "shader_cache_size",
+      "nvidia_max_perf",
+      "amd_gpu_perf"
+    ],
+    "launch": {
+      "env": [
+        [
+          "PROTON_ENABLE_WAYLAND",
+          "1"
+        ]
+      ],
+      "wrappers": [
+        "gamemoderun",
+        "mangohud"
+      ],
+      "game_args": [
+        "--launcher-skip"
+      ],
+      "gamescope_args": [
+        "-f"
+      ],
+      "abrek_wrap": false
+    },
+    "launch_presets": [
+      {
+        "label": "FSR 4 yükseltmesi (RDNA4)",
+        "description": "RDNA4 ekran kartlarında FSR 3'ü FSR 4'e yükseltir (sürücü/Proton desteğiyle).",
+        "options": "FSR4_UPGRADE=1 PROTON_ENABLE_WAYLAND=1 gamemoderun %command% --launcher-skip"
+      },
+      {
+        "label": "NVIDIA RT düzeltmesi (RTX 30 serisi)",
+        "description": "Işın izleme açacaksanız VK_KHR_opacity_micromap uzantısını kapatın (sürücü hatası).",
+        "options": "VKD3D_DISABLE_EXTENSIONS=VK_KHR_opacity_micromap PROTON_ENABLE_WAYLAND=1 gamemoderun %command% --launcher-skip"
+      },
+      {
+        "label": "X11 güvenli mod",
+        "description": "NVIDIA + Wayland'de siyah ekran olursa Wayland bayrağını kaldırın.",
+        "options": "gamemoderun %command% --launcher-skip"
+      },
+      {
+        "label": "Overlay'siz (LD_PRELOAD temiz)",
+        "description": "Steam overlay'i kapatır; bazı sistemlerde stutter azalır.",
+        "options": "LD_PRELOAD=\"\" PROTON_ENABLE_WAYLAND=1 gamemoderun %command% --launcher-skip"
+      }
+    ],
+    "graphics": [
+      {
+        "setting": "Yükseltme (DLSS / FSR / XeSS)",
+        "value": "Kalite",
+        "why": "En iyi görüntü/performans dengesi; Dengeli mod düşük GPU'larda.",
+        "tier": "all"
+      },
+      {
+        "setting": "Frame Generation",
+        "value": "Açık (taban 60+ FPS) / Kapalı (altında)",
+        "why": "Kare üretimi yalnızca taban FPS yeterliyken akıcılık sağlar, aksi halde gecikme ekler.",
+        "tier": "all"
+      },
+      {
+        "setting": "Ray Tracing",
+        "value": "Kapalı",
+        "why": "Proton'da RT FPS'i %40-50 düşürür; ilk kapatılacak ayar.",
+        "tier": "all"
+      },
+      {
+        "setting": "Ray Tracing — Yansımalar",
+        "value": "Orta (RT açılacaksa)",
+        "why": "Yalnızca yansımalar açıkken maliyet en düşüktür; diğer RT seçenekleri kapalı kalsın.",
+        "tier": "all"
+      },
+      {
+        "setting": "Kalabalık Yoğunluğu",
+        "value": "Orta",
+        "why": "Şehir merkezinde CPU darboğazını azaltır.",
+        "tier": "all"
+      },
+      {
+        "setting": "Gölgeler",
+        "value": "Orta",
+        "why": "Yüksek gölgeler GPU'yu yorar; Orta yeterli.",
+        "tier": "all"
+      },
+      {
+        "setting": "Yerel Gölge Ağı",
+        "value": "Orta",
+        "why": "Ekran alanı gölge maliyetini düşürür.",
+        "tier": "all"
+      },
+      {
+        "setting": "Doku Kalitesi",
+        "value": "Yüksek",
+        "why": "8 GB VRAM için.",
+        "tier": "mid"
+      },
+      {
+        "setting": "Doku Kalitesi",
+        "value": "Yüksek",
+        "why": "12 GB+ için; Ultra farkı küçük.",
+        "tier": "high"
+      },
+      {
+        "setting": "Doku Kalitesi",
+        "value": "Orta",
+        "why": "6 GB VRAM için.",
+        "tier": "low"
+      },
+      {
+        "setting": "Yansımalar (Screen Space)",
+        "value": "Orta",
+        "why": "Yüksek/Ultra ekran alanı maliyetini artırır.",
+        "tier": "all"
+      },
+      {
+        "setting": "Hareket Bulanıklığı / Kromatik Sapma / Film Greni",
+        "value": "Kapalı",
+        "why": "Netlik artar, hafif GPU kazancı sağlar.",
+        "tier": "all"
+      },
+      {
+        "setting": "Dikey Eşitleme (V-Sync)",
+        "value": "Kapalı",
+        "why": "VRR + KWin AllowTearing ile gecikme düşer.",
+        "tier": "all"
+      }
+    ],
+    "tips": [
+      "--launcher-skip başlatıcı ekranını atlar; doğrudan oyuna girersiniz.",
+      "RDNA4'te FSR4_UPGRADE=1 FSR 4'ü etkinleştirir (sürücü ve Proton sürümü desteklemelidir).",
+      "NVIDIA RTX 30/40'ta ışın izleme açacaksanız opacity micromap uzantısını devre dışı bırakan ortam değişkenini kullanın.",
+      "Ayarlar → Grafik → Benchmark ile değişiklikleri ölçün; tek tek ayar denemek yerine ön ayarlarla karşılaştırın."
+    ],
+    "known_issues": [
+      "Wayland'de bazı NVIDIA sürücülerinde PROTON_ENABLE_WAYLAND=1 siyah ekran yapabilir; env'i kaldırın.",
+      "Ray Tracing + VKD3D büyük shader derleme takılmalarına yol açabilir; shader önbelleğini temizleyip yeniden ısıtın."
+    ],
+    "proton_notes": "Proton-CachyOS / GE-Proton / Experimental. Ray Tracing VKD3D-Proton sürümüne bağlıdır; güncel Proton-CachyOS veya GE kullanın.",
+    "cache_extra": [],
+    "sources": [
+      [
+        "ProtonDB — Cyberpunk 2077",
+        "https://www.protondb.com/app/1091500"
+      ],
+      [
+        "PCGamingWiki — Cyberpunk 2077",
+        "https://www.pcgamingwiki.com/wiki/Cyberpunk_2077"
+      ],
+      [
+        "Steam — Cyberpunk 2077",
+        "https://store.steampowered.com/app/1091500/"
+      ],
+      [
+        "CachyOS Wiki — Gaming",
+        "https://wiki.cachyos.org/"
+      ]
+    ]
+  },
+  {
+    "id": "elden-ring",
+    "name": "Elden Ring",
+    "steam_appid": 1245620,
+    "mode": "proton",
+    "accent": "#c8a24a",
+    "summary": "60 FPS'e kilitli FromSoftware yapımı. EAC Proton'da çalışır; çevrimdışı oynamak isteyenler için EAC'siz başlatma reçetesi de vardır.",
+    "tags": [
+      "action rpg",
+      "açık dünya",
+      "eac"
+    ],
+    "tweak_ids": [
+      "cpu_performance",
+      "epp_performance",
+      "scx_bpfland",
+      "bbr",
+      "zram",
+      "swappiness",
+      "thp_madvise",
+      "kwin_tearing",
+      "gamemode",
+      "mangohud",
+      "game_performance",
+      "shader_cache_size",
+      "nvidia_max_perf",
+      "amd_gpu_perf"
+    ],
+    "launch": {
+      "env": [
+        [
+          "PROTON_ENABLE_WAYLAND",
+          "1"
+        ]
+      ],
+      "wrappers": [
+        "gamemoderun"
+      ],
+      "game_args": [],
+      "gamescope_args": [
+        "-f"
+      ],
+      "abrek_wrap": false
+    },
+    "launch_presets": [
+      {
+        "label": "MangoHud ile",
+        "description": "FPS/frametime izleme; 60 FPS kilidinde düşüşleri yakalayın.",
+        "options": "PROTON_ENABLE_WAYLAND=1 gamemoderun mangohud %command%"
+      },
+      {
+        "label": "Çevrimdışı — EAC'siz (Çevrimiçi KAPALI)",
+        "description": "EAC'yi atlar, yalnızca tek oyunculu oynanır. Çevrimiçi özellikler devre dışı kalır.",
+        "options": "PROTON_ENABLE_WAYLAND=1 gamemoderun echo \"%command%\" | sed 's/start_protected_game.exe/eldenring.exe/' | sh"
+      },
+      {
+        "label": "X11 oturumu",
+        "description": "Wayland'de alt-tab/siyah ekran sorunlarında Wayland bayrağını kaldırın.",
+        "options": "gamemoderun %command%"
+      },
+      {
+        "label": "CachyOS game-performance",
+        "description": "PPD performance + governor otomatik; MangoHud ekli.",
+        "options": "PROTON_ENABLE_WAYLAND=1 game-performance mangohud %command%"
+      }
+    ],
+    "graphics": [
+      {
+        "setting": "Çözünürlük",
+        "value": "1920x1080 (veya 2560x1440)",
+        "why": "Upscaler yok; 60 FPS için GPU gücüne göre seçin.",
+        "tier": "all"
+      },
+      {
+        "setting": "Kalite Ön Ayarı",
+        "value": "Yüksek",
+        "why": "Dengeli; 'En Yüksek' ile görsel fark küçük, maliyet yüksek.",
+        "tier": "all"
+      },
+      {
+        "setting": "Ray Tracing",
+        "value": "Kapalı",
+        "why": "Proton'da ağır; 60 FPS korunamaz ve çökme riski artar.",
+        "tier": "all"
+      },
+      {
+        "setting": "Gölge Kalitesi",
+        "value": "Orta",
+        "why": "En pahalı ayarlardan; Orta'da görsel fark az.",
+        "tier": "all"
+      },
+      {
+        "setting": "Çim Yoğunluğu",
+        "value": "Düşük (veya Orta)",
+        "why": "Açık alanlarda (Liurnia, Altus) CPU/GPU yükünü azaltır.",
+        "tier": "all"
+      },
+      {
+        "setting": "Efekt Kalitesi",
+        "value": "Orta",
+        "why": "Yağmur ve kızıl çürük efektleri pahalıdır.",
+        "tier": "all"
+      },
+      {
+        "setting": "Hareket Bulanıklığı (Motion Blur)",
+        "value": "Kapalı",
+        "why": "Görüntü netliği.",
+        "tier": "all"
+      },
+      {
+        "setting": "Dikey Eşitleme (V-Sync)",
+        "value": "Kapalı",
+        "why": "60 FPS kilidi zaten oyunda; yırtılma için VRR + KWin tearing kullanın.",
+        "tier": "all"
+      },
+      {
+        "setting": "Sistem Penceresi / Kenarlıksız",
+        "value": "Kenarlıksız Tam Ekran",
+        "why": "Wayland'de alt-tab ve ölçekleme daha sorunsuz.",
+        "tier": "all"
+      }
+    ],
+    "tips": [
+      "Oyun 60 FPS'e kilitli; daha yüksek kare hızı için resmi olmayan modlar gerekir (çevrimiçi oynamayın).",
+      "Çevrimiçi oynamak için EAC'yi kapatmayın; 'Çevrimdışı' reçetesi yalnızca tek oyunculu içindir.",
+      "Büyük açık alanlarda ilk girişte shader derlemesi nedeniyle kısa takılmalar normaldir; bölgeyi gezdikçe azalır.",
+      "EAC çevrimiçi bağlantıyı reddederse Proton sürümünü güncelleyin (Proton-CachyOS / GE)."
+    ],
+    "known_issues": [
+      "EAC bazen Proton güncellemelerinden sonra çevrimiçi oturumu reddeder; Proton'u güncelleyin.",
+      "Wayland'de alt-tab sonrası siyah ekran bazı sürücülerde görülür; PROTON_ENABLE_WAYLAND'ı kaldırın."
+    ],
+    "proton_notes": "Proton-CachyOS / GE-Proton / Experimental. Easy Anti-Cheat, Steam Linux Runtime üzerinden çalışır. Çevrimiçi oynamak için varsayılan başlatıcıyı kullanın.",
+    "cache_extra": [],
+    "sources": [
+      [
+        "ProtonDB — Elden Ring",
+        "https://www.protondb.com/app/1245620"
+      ],
+      [
+        "PCGamingWiki — Elden Ring",
+        "https://www.pcgamingwiki.com/wiki/Elden_Ring"
+      ],
+      [
+        "Steam — Elden Ring",
+        "https://store.steampowered.com/app/1245620/"
+      ],
+      [
+        "Arch Wiki — Gaming",
+        "https://wiki.archlinux.org/title/Gaming"
+      ]
+    ]
+  },
+  {
+    "id": "baldurs-gate-3",
+    "name": "Baldur's Gate 3",
+    "steam_appid": 1086940,
+    "mode": "native",
+    "accent": "#84cc16",
+    "summary": "Eylül 2025'ten beri yerel Linux (Vulkan) sürümü var. Act 3'te şehir kalabalığı CPU'yu zorlar; kalabalık yoğunluğu ve gölgeler en etkili ayarlardır.",
+    "tags": [
+      "rpg",
+      "sıra tabanlı",
+      "vulkan"
+    ],
+    "tweak_ids": [
+      "max_map_count",
+      "cpu_performance",
+      "epp_performance",
+      "scx_bpfland",
+      "zram",
+      "swappiness",
+      "thp_madvise",
+      "kwin_tearing",
+      "gamemode",
+      "mangohud",
+      "game_performance",
+      "shader_cache_size",
+      "nvidia_max_perf",
+      "amd_gpu_perf",
+      "proton_cachyos"
+    ],
+    "launch": {
+      "env": [
+        [
+          "SDL_VIDEODRIVER",
+          "wayland"
+        ]
+      ],
+      "wrappers": [
+        "game-performance",
+        "mangohud"
+      ],
+      "game_args": [],
+      "gamescope_args": [
+        "-f"
+      ],
+      "abrek_wrap": false
+    },
+    "launch_presets": [
+      {
+        "label": "NVIDIA yerel düzeltmesi (__GL_13ebad)",
+        "description": "Yerel sürümde NVIDIA kartlarda takılmaları azalttığı bildirilen bayrak.",
+        "options": "SDL_VIDEODRIVER=wayland __GL_13ebad=0x1 game-performance mangohud %command%"
+      },
+      {
+        "label": "X11 (Wayland çökme/performans sorunları)",
+        "description": "NVIDIA + Wayland'de çökme olursa SDL'yi X11'e alın.",
+        "options": "SDL_VIDEODRIVER=x11 game-performance %command%"
+      },
+      {
+        "label": "Proton'a dön (uyumluluk)",
+        "description": "Yerel sürümde sorun yaşarsanız DX11/Proton ile çalıştırın.",
+        "options": "PROTON_ENABLE_WAYLAND=1 gamemoderun mangohud %command%"
+      },
+      {
+        "label": "GameMode + MangoHud (Wayland)",
+        "description": "GameMode ile sarmalanmış yerel sürüm; MangoHud frametime izleme.",
+        "options": "SDL_VIDEODRIVER=wayland gamemoderun mangohud %command%"
+      }
+    ],
+    "graphics": [
+      {
+        "setting": "Render API",
+        "value": "Vulkan",
+        "why": "Yerel sürümde varsayılan ve en hızlı yol.",
+        "tier": "all"
+      },
+      {
+        "setting": "Yükseltme (FSR 2.2 / DLSS)",
+        "value": "Kalite",
+        "why": "Act 3'te FPS'i korur; Kalite modu net görüntü verir.",
+        "tier": "all"
+      },
+      {
+        "setting": "Model Kalitesi",
+        "value": "Orta",
+        "why": "6-8 GB VRAM için yeterli.",
+        "tier": "low"
+      },
+      {
+        "setting": "Model Kalitesi",
+        "value": "Yüksek",
+        "why": "12 GB+ VRAM için.",
+        "tier": "high"
+      },
+      {
+        "setting": "Gölgeler",
+        "value": "Orta",
+        "why": "CPU+GPU ortak yükü; Act 3'te en etkili tek ayar.",
+        "tier": "all"
+      },
+      {
+        "setting": "Kalabalık Yoğunluğu",
+        "value": "Orta",
+        "why": "Şehirdeki NPC sayısı Act 3'te CPU darboğazının ana nedeni.",
+        "tier": "all"
+      },
+      {
+        "setting": "Görüş Uzaklığı",
+        "value": "Orta",
+        "why": "Açık alanlarda GPU yükünü azaltır.",
+        "tier": "all"
+      },
+      {
+        "setting": "Doku Kalitesi",
+        "value": "Yüksek",
+        "why": "12 GB+ VRAM.",
+        "tier": "high"
+      },
+      {
+        "setting": "Doku Kalitesi",
+        "value": "Orta",
+        "why": "6-8 GB VRAM.",
+        "tier": "mid"
+      },
+      {
+        "setting": "Doku Kalitesi",
+        "value": "Düşük",
+        "why": "6 GB VRAM.",
+        "tier": "low"
+      },
+      {
+        "setting": "Hareket Bulanıklığı / Derinlik Alanı",
+        "value": "Kapalı",
+        "why": "Netlik ve küçük GPU kazancı.",
+        "tier": "all"
+      },
+      {
+        "setting": "Dikey Eşitleme (V-Sync)",
+        "value": "Kapalı",
+        "why": "VRR + KWin AllowTearing ile gecikme düşer.",
+        "tier": "all"
+      }
+    ],
+    "tips": [
+      "Steam → Özellikler → Uyumluluk'ta 'Steam Linux Runtime' seçin; Proton zorlamayın (yerel sürüm daha hızlı).",
+      "NVIDIA'da yerel sürümde takılma olursa __GL_13ebad=0x1 ekleyin; sürücü 570+ önerilir.",
+      "NVIDIA + Wayland'de çökme olursa SDL_VIDEODRIVER=x11 ile başlatın veya Proton'a dönün.",
+      "Act 3'e gelmeden önce grafik ayarlarını gözden geçirin; kalabalık yoğunluğu en büyük etkiye sahiptir."
+    ],
+    "known_issues": [
+      "Act 3 (Lower City) CPU darboğazı: kalabalık yoğunluğu ve gölgeleri düşürün.",
+      "Yerel sürümde bazı sahnelerde Vulkan sürücü hatası (özellikle eski NVIDIA sürücüleri).",
+      "Wayland'de alt-tab/çözünürlük değişimi sonrası siyah ekran bazı yapılandırmalarda görülebilir."
+    ],
+    "proton_notes": "Yerel Linux sürümü önerilir (Vulkan). Sorun olursa Proton-CachyOS / GE-Proton ile DX11 modu da çalışır.",
+    "cache_extra": [],
+    "sources": [
+      [
+        "ProtonDB — Baldur's Gate 3",
+        "https://www.protondb.com/app/1086940"
+      ],
+      [
+        "PCGamingWiki — Baldur's Gate 3",
+        "https://www.pcgamingwiki.com/wiki/Baldur%27s_Gate_3"
+      ],
+      [
+        "Steam — Baldur's Gate 3",
+        "https://store.steampowered.com/app/1086940/"
+      ],
+      [
+        "CachyOS Wiki — Gaming",
+        "https://wiki.cachyos.org/"
+      ]
+    ]
+  },
+  {
+    "id": "rdr2",
+    "name": "Red Dead Redemption 2",
+    "steam_appid": 1174180,
+    "mode": "proton",
+    "accent": "#dc2626",
+    "summary": "Proton'da Vulkan (veya DX12/VKD3D). Su fiziği, aynalar ve çim gölgeleri en pahalı ayarlardır. Red Dead Online Linux'ta oynanamaz; hikâye modu sorunsuzdur.",
+    "tags": [
+      "açık dünya",
+      "western",
+      "vulkan"
+    ],
+    "tweak_ids": [
+      "max_map_count",
+      "cpu_performance",
+      "epp_performance",
+      "zram",
+      "swappiness",
+      "thp_madvise",
+      "kwin_tearing",
+      "gamemode",
+      "mangohud",
+      "game_performance",
+      "shader_cache_size",
+      "nvidia_max_perf",
+      "amd_gpu_perf"
+    ],
+    "launch": {
+      "env": [
+        [
+          "PROTON_ENABLE_WAYLAND",
+          "1"
+        ]
+      ],
+      "wrappers": [
+        "gamemoderun",
+        "mangohud"
+      ],
+      "game_args": [],
+      "gamescope_args": [
+        "-f"
+      ],
+      "abrek_wrap": false
+    },
+    "launch_presets": [
+      {
+        "label": "Vulkan + CPU yük dengeleme",
+        "description": "Vulkan'ı açıkça zorlar ve CPU yükünü çekirdeklere dengeler.",
+        "options": "PROTON_ENABLE_WAYLAND=1 gamemoderun %command% -vulkan -cpuLoadRebalancing"
+      },
+      {
+        "label": "DX12 (Vulkan sorunları için)",
+        "description": "Vulkan'da doku bozulması/çökme olursa DX12 + VKD3D deneyin.",
+        "options": "PROTON_ENABLE_WAYLAND=1 gamemoderun %command% -dx12"
+      },
+      {
+        "label": "Pipeline cache'siz başlat",
+        "description": "Bozuk pipeline önbelleği stutter yapıyorsa atlayarak başlatın.",
+        "options": "PROTON_ENABLE_WAYLAND=1 gamemoderun %command% -ignorepipelinecache"
+      },
+      {
+        "label": "X11 + GameMode",
+        "description": "Wayland sorunlarında sade X11.",
+        "options": "gamemoderun %command%"
+      }
+    ],
+    "graphics": [
+      {
+        "setting": "Vulkan",
+        "value": "Açık",
+        "why": "Proton'da DX12'ye (VKD3D) göre genelde daha kararlı ve hızlı.",
+        "tier": "all"
+      },
+      {
+        "setting": "Kalite Ön Ayarı",
+        "value": "Dengeli (Dengeli/Dengeli)",
+        "why": "Özel ayarlar için başlangıç noktası.",
+        "tier": "all"
+      },
+      {
+        "setting": "Doku Kalitesi",
+        "value": "Orta",
+        "why": "6 GB VRAM.",
+        "tier": "low"
+      },
+      {
+        "setting": "Doku Kalitesi",
+        "value": "Yüksek",
+        "why": "8 GB VRAM.",
+        "tier": "mid"
+      },
+      {
+        "setting": "Doku Kalitesi",
+        "value": "Yüksek",
+        "why": "12 GB+ VRAM; Ultra farkı küçük.",
+        "tier": "high"
+      },
+      {
+        "setting": "Su Fiziği Kalitesi",
+        "value": "Orta (Düşük)",
+        "why": "En pahalı ayarlardan; Orta'da görsel fark az.",
+        "tier": "all"
+      },
+      {
+        "setting": "Ayna Kalitesi",
+        "value": "Orta",
+        "why": "Yansımalar GPU'yu ciddi yorar.",
+        "tier": "all"
+      },
+      {
+        "setting": "MSAA",
+        "value": "Kapalı",
+        "why": "Vulkan'da MSAA çok ağır; TAA kullanın.",
+        "tier": "all"
+      },
+      {
+        "setting": "TAA",
+        "value": "Orta",
+        "why": "Kenar yumuşatma için en verimli seçenek.",
+        "tier": "all"
+      },
+      {
+        "setting": "Çim Gölgeleri",
+        "value": "Düşük",
+        "why": "GPU'yu en çok yoran ayarlardan.",
+        "tier": "all"
+      },
+      {
+        "setting": "Gölge Kalitesi",
+        "value": "Orta",
+        "why": "Dengeli.",
+        "tier": "all"
+      },
+      {
+        "setting": "Uzaktan Gölge Kalitesi",
+        "value": "Orta",
+        "why": "Dengeli.",
+        "tier": "all"
+      },
+      {
+        "setting": "Dikey Eşitleme (V-Sync)",
+        "value": "Kapalı",
+        "why": "VRR + KWin tearing ile gecikme düşer.",
+        "tier": "all"
+      }
+    ],
+    "tips": [
+      "Vulkan'da stutter için shader önbelleğini temizleyip oyunu yeniden açın; ilk bölgede derleme tamamlansın.",
+      "6 GB VRAM'de doku kalitesini Orta yapın; aşım takılma yapar.",
+      "Red Dead Online'da anti-cheat Linux'u desteklemiyor; hikâye modu oynanır.",
+      "--useEpicGamesOverlay gerekmez; Steam dışı sürümlerde Rockstar Launcher'ı ayrıca açmayın."
+    ],
+    "known_issues": [
+      "Vulkan'da bazı AMD sürücülerinde doku bozulması; -dx12 veya sürücü güncellemesi.",
+      "Red Dead Online: anti-cheat Linux'u desteklemiyor."
+    ],
+    "proton_notes": "Proton-CachyOS / GE-Proton / Experimental. Vulkan ve DX12 (VKD3D) arasında -dx12 / -vulkan ile geçiş yapılabilir.",
+    "cache_extra": [],
+    "sources": [
+      [
+        "ProtonDB — RDR2",
+        "https://www.protondb.com/app/1174180"
+      ],
+      [
+        "PCGamingWiki — Red Dead Redemption 2",
+        "https://www.pcgamingwiki.com/wiki/Red_Dead_Redemption_2"
+      ],
+      [
+        "Steam — RDR2",
+        "https://store.steampowered.com/app/1174180/"
+      ],
+      [
+        "Arch Wiki — Gaming",
+        "https://wiki.archlinux.org/title/Gaming"
+      ]
+    ]
+  },
+  {
+    "id": "witcher-3",
+    "name": "The Witcher 3: Wild Hunt",
+    "steam_appid": 292030,
+    "mode": "proton",
+    "accent": "#c08457",
+    "summary": "Next-gen 4.0 güncellemesiyle DX12'ye geçti; Proton'da VKD3D kullanır. Ray Tracing ve HairWorks kapatıldığında yüksek kare hızlarına ulaşır.",
+    "tags": [
+      "rpg",
+      "açık dünya",
+      "dx12"
+    ],
+    "tweak_ids": [
+      "max_map_count",
+      "cpu_performance",
+      "epp_performance",
+      "zram",
+      "swappiness",
+      "thp_madvise",
+      "kwin_tearing",
+      "gamemode",
+      "mangohud",
+      "game_performance",
+      "shader_cache_size",
+      "nvidia_max_perf",
+      "amd_gpu_perf"
+    ],
+    "launch": {
+      "env": [],
+      "wrappers": [
+        "gamemoderun",
+        "mangohud"
+      ],
+      "game_args": [],
+      "gamescope_args": [
+        "-f"
+      ],
+      "abrek_wrap": false
+    },
+    "launch_presets": [
+      {
+        "label": "Wayland Proton + GameMode",
+        "description": "Proton'un Wayland sürücüsünü dener; sorun olursa kaldırın.",
+        "options": "PROTON_ENABLE_WAYLAND=1 gamemoderun %command%"
+      },
+      {
+        "label": "CachyOS game-performance + MangoHud",
+        "description": "PPD performance otomatik; MangoHud izleme.",
+        "options": "PROTON_ENABLE_WAYLAND=1 game-performance mangohud %command%"
+      },
+      {
+        "label": "gamescope tam ekran",
+        "description": "gamescope ile tam ekran ve düşük gecikmeli sunum.",
+        "options": "gamemoderun gamescope -f -- %command%"
+      },
+      {
+        "label": "X11 güvenli mod",
+        "description": "Wayland'de sorun yaşarsanız.",
+        "options": "gamemoderun %command%"
+      }
+    ],
+    "graphics": [
+      {
+        "setting": "Ray Tracing",
+        "value": "Kapalı",
+        "why": "Proton/VKD3D'de RT çok ağır; FPS'i yarıya indirebilir.",
+        "tier": "all"
+      },
+      {
+        "setting": "Kalite Ön Ayarı",
+        "value": "Yüksek",
+        "why": "Dengeli; 'Ultra' ile görsel fark küçük.",
+        "tier": "all"
+      },
+      {
+        "setting": "Doku Kalitesi",
+        "value": "Yüksek",
+        "why": "VRAM'e göre; 6 GB'da Orta.",
+        "tier": "all"
+      },
+      {
+        "setting": "Gölge Kalitesi",
+        "value": "Orta",
+        "why": "6-8 GB VRAM.",
+        "tier": "low"
+      },
+      {
+        "setting": "Gölge Kalitesi",
+        "value": "Yüksek",
+        "why": "12 GB+ VRAM.",
+        "tier": "high"
+      },
+      {
+        "setting": "Çim Yoğunluğu",
+        "value": "Orta",
+        "why": "Açık alanlarda GPU/CPU yükünü azaltır.",
+        "tier": "all"
+      },
+      {
+        "setting": "HairWorks",
+        "value": "Kapalı",
+        "why": "GameWorks saç tekniği Proton'da ek yük getirir.",
+        "tier": "all"
+      },
+      {
+        "setting": "Hareket Bulanıklığı (Motion Blur)",
+        "value": "Kapalı",
+        "why": "Netlik.",
+        "tier": "all"
+      },
+      {
+        "setting": "Dikey Eşitleme (V-Sync)",
+        "value": "Kapalı",
+        "why": "VRR + KWin AllowTearing.",
+        "tier": "all"
+      },
+      {
+        "setting": "Kare Hızı Limiti",
+        "value": "Sınırsız (VRR) veya Hz-3",
+        "why": "VRR açıkken kare hızını sınırlamayın.",
+        "tier": "all"
+      }
+    ],
+    "tips": [
+      "Next-gen 4.0 sonrası DX12 + VKD3D kullanılır; ilk açılışta shader derlemesi uzun sürebilir.",
+      "Ray Tracing ve HairWorks'ü kapatmak en büyük FPS kazancını verir.",
+      "DX12'de stutter devam ederse Proton sürümünü değiştirin (Proton-CachyOS / GE)."
+    ],
+    "known_issues": [
+      "4.0 güncellemesi sonrası DX12'de shader derleme stutter'ı; önbellek ısındıkça azalır.",
+      "HairWorks açıkken bazı sahnelerde belirgin FPS düşüşü."
+    ],
+    "proton_notes": "Proton-CachyOS / GE-Proton / Experimental. Next-gen sürüm VKD3D-Proton (DX12) kullanır.",
+    "cache_extra": [],
+    "sources": [
+      [
+        "ProtonDB — The Witcher 3",
+        "https://www.protondb.com/app/292030"
+      ],
+      [
+        "PCGamingWiki — The Witcher 3",
+        "https://www.pcgamingwiki.com/wiki/The_Witcher_3:_Wild_Hunt"
+      ],
+      [
+        "Steam — The Witcher 3",
+        "https://store.steampowered.com/app/292030/"
+      ],
+      [
+        "CachyOS Wiki — Gaming",
+        "https://wiki.cachyos.org/"
+      ]
+    ]
+  },
+  {
+    "id": "dota-2",
+    "name": "Dota 2",
+    "steam_appid": 570,
+    "mode": "native",
+    "accent": "#ef4444",
+    "summary": "Linux'ta yerel sürüm. Vulkan renderer'ı OpenGL'den belirgin şekilde daha hızlıdır; düşük gecikme ve kararlı frametime için GameMode + MangoHud idealdir.",
+    "tags": [
+      "moba",
+      "rekabetçi",
+      "multiplayer",
+      "vulkan"
+    ],
+    "tweak_ids": [
+      "cpu_performance",
+      "epp_performance",
+      "scx_bpfland",
+      "bbr",
+      "zram",
+      "swappiness",
+      "kwin_tearing",
+      "gamemode",
+      "mangohud",
+      "game_performance",
+      "nvidia_max_perf",
+      "amd_gpu_perf"
+    ],
+    "launch": {
+      "env": [],
+      "wrappers": [
+        "gamemoderun",
+        "mangohud"
+      ],
+      "game_args": [
+        "-novid",
+        "-console",
+        "-vulkan"
+      ],
+      "gamescope_args": [
+        "-f"
+      ],
+      "abrek_wrap": false
+    },
+    "launch_presets": [
+      {
+        "label": "CachyOS game-performance + MangoHud",
+        "description": "PPD performance otomatik; MangoHud izleme.",
+        "options": "game-performance mangohud %command% -novid -console -vulkan"
+      },
+      {
+        "label": "Wayland + GameMode",
+        "description": "Wayland oturumunda yerel Vulkan ile deneysel olarak daha düşük gecikme.",
+        "options": "SDL_VIDEODRIVER=wayland gamemoderun mangohud %command% -novid -console -vulkan"
+      },
+      {
+        "label": "MangoHud'suz sade",
+        "description": "Overlay istemeyenler için.",
+        "options": "gamemoderun %command% -novid -console -vulkan"
+      },
+      {
+        "label": "Overlay'siz (LD_PRELOAD temiz)",
+        "description": "Steam overlay'i kapatır; fare/performans sorunlarında deneyin.",
+        "options": "LD_PRELOAD=\"\" gamemoderun %command% -novid -console -vulkan"
+      }
+    ],
+    "graphics": [
+      {
+        "setting": "Render API",
+        "value": "Vulkan",
+        "why": "OpenGL'e göre belirgin daha yüksek FPS ve daha düşük CPU yükü.",
+        "tier": "all"
+      },
+      {
+        "setting": "Doku Kalitesi",
+        "value": "Yüksek",
+        "why": "Modern GPU'larda FPS maliyeti düşük.",
+        "tier": "all"
+      },
+      {
+        "setting": "Gölgeler",
+        "value": "Yüksek",
+        "why": "Rekabette görüş için yüksek tutun.",
+        "tier": "all"
+      },
+      {
+        "setting": "Gölgeler",
+        "value": "Orta",
+        "why": "6 GB VRAM / düşük GPU.",
+        "tier": "low"
+      },
+      {
+        "setting": "Su Kalitesi",
+        "value": "Yüksek",
+        "why": "Görsel etki yüksek, maliyet orta.",
+        "tier": "all"
+      },
+      {
+        "setting": "Ortam Efektleri",
+        "value": "Yüksek",
+        "why": "Dengeli.",
+        "tier": "all"
+      },
+      {
+        "setting": "Yansımalar",
+        "value": "Yüksek",
+        "why": "Dengeli.",
+        "tier": "all"
+      },
+      {
+        "setting": "Dikey Eşitleme (V-Sync)",
+        "value": "Kapalı",
+        "why": "Gecikmeyi düşürür.",
+        "tier": "all"
+      },
+      {
+        "setting": "Maksimum FPS",
+        "value": "Monitör Hz (ör. 144/240)",
+        "why": "Sabit yüksek kare hızı ve düşük gecikme.",
+        "tier": "all"
+      },
+      {
+        "setting": "Kenar Yumuşatma",
+        "value": "FXAA / Kapalı",
+        "why": "Rekabette netlik; MSAA pahalı.",
+        "tier": "all"
+      }
+    ],
+    "tips": [
+      "Yerel sürümü kullanın (-vulkan ile); Proton'a gerek yoktur.",
+      "-novid açılış videosunu atlar, -console hata ayıklama konsolunu açar.",
+      "İlk maçtan önce bot maçı veya demo ile shader önbelleğini ısıtın.",
+      "NVIDIA + Wayland'de fare yakalama sorunlarında oyun içi görüntü modunu 'Tam Ekran Pencere' yapın."
+    ],
+    "known_issues": [
+      "OpenGL'de düşük FPS ve yüksek CPU kullanımı; -vulkan kullanın.",
+      "Wayland + NVIDIA'da fare yakalama sorunları; X11 veya tam ekran pencere modu."
+    ],
+    "proton_notes": "Proton gerekmez; yerel Vulkan sürümü kullanılmalıdır.",
+    "cache_extra": [],
+    "sources": [
+      [
+        "Steam — Dota 2",
+        "https://store.steampowered.com/app/570/"
+      ],
+      [
+        "ProtonDB — Dota 2",
+        "https://www.protondb.com/app/570"
+      ],
+      [
+        "PCGamingWiki — Dota 2",
+        "https://www.pcgamingwiki.com/wiki/Dota_2"
+      ],
+      [
+        "Arch Wiki — Gaming",
+        "https://wiki.archlinux.org/title/Gaming"
+      ]
+    ]
+  },
+  {
+    "id": "helldivers-2",
+    "name": "Helldivers 2",
+    "steam_appid": 553850,
+    "mode": "proton",
+    "accent": "#38bdf8",
+    "summary": "DX12 + nProtect GameGuard; Proton'da çalışır. İlk maçlarda shader derleme stutter'ı, ses çıtırtısı ve NVIDIA Wayland performansı bilinen konulardır.",
+    "tags": [
+      "co-op",
+      "shooter",
+      "dx12",
+      "anti-cheat"
+    ],
+    "tweak_ids": [
+      "max_map_count",
+      "cpu_performance",
+      "epp_performance",
+      "scx_bpfland",
+      "bbr",
+      "zram",
+      "swappiness",
+      "thp_madvise",
+      "kwin_tearing",
+      "gamemode",
+      "mangohud",
+      "game_performance",
+      "shader_cache_size",
+      "nvidia_max_perf",
+      "amd_gpu_perf",
+      "pipewire_rt"
+    ],
+    "launch": {
+      "env": [
+        [
+          "PROTON_ENABLE_WAYLAND",
+          "1"
+        ]
+      ],
+      "wrappers": [
+        "gamemoderun"
+      ],
+      "game_args": [],
+      "gamescope_args": [
+        "-f"
+      ],
+      "abrek_wrap": false
+    },
+    "launch_presets": [
+      {
+        "label": "MangoHud ile",
+        "description": "Frametime ve FPS izleme.",
+        "options": "PROTON_ENABLE_WAYLAND=1 gamemoderun mangohud %command%"
+      },
+      {
+        "label": "Ses çıtırtısı düzeltmesi",
+        "description": "PulseAudio/PipeWire tampon gecikmesini artırarak çıtırtıyı azaltır.",
+        "options": "PULSE_LATENCY_MSEC=84 PROTON_ENABLE_WAYLAND=1 gamemoderun %command%"
+      },
+      {
+        "label": "DX11 modu (HDR/upscaling yok)",
+        "description": "DX12 sorunlarında (çökme/bozuk görüntü) D3D11'e düşer.",
+        "options": "PROTON_ENABLE_WAYLAND=1 gamemoderun %command% --use-d3d11"
+      },
+      {
+        "label": "X11 (NVIDIA Wayland performansı düşükse)",
+        "description": "NVIDIA'da Wayland performansı düşükse Wayland bayrağını kaldırın.",
+        "options": "gamemoderun %command%"
+      }
+    ],
+    "graphics": [
+      {
+        "setting": "Render API",
+        "value": "DX12 (varsayılan)",
+        "why": "DX11'e göre daha iyi performans; sorun olursa --use-d3d11.",
+        "tier": "all"
+      },
+      {
+        "setting": "Kalite Ön Ayarı",
+        "value": "Düşük",
+        "why": "6 GB VRAM.",
+        "tier": "low"
+      },
+      {
+        "setting": "Kalite Ön Ayarı",
+        "value": "Orta",
+        "why": "8 GB VRAM.",
+        "tier": "mid"
+      },
+      {
+        "setting": "Kalite Ön Ayarı",
+        "value": "Yüksek",
+        "why": "12 GB+ VRAM.",
+        "tier": "high"
+      },
+      {
+        "setting": "Doku Kalitesi",
+        "value": "Orta",
+        "why": "6-8 GB VRAM.",
+        "tier": "low"
+      },
+      {
+        "setting": "Doku Kalitesi",
+        "value": "Yüksek",
+        "why": "12 GB+ VRAM.",
+        "tier": "mid"
+      },
+      {
+        "setting": "Doku Kalitesi",
+        "value": "Yüksek",
+        "why": "12 GB+ VRAM.",
+        "tier": "high"
+      },
+      {
+        "setting": "Screen-Space GI (Küresel Aydınlatma)",
+        "value": "Kapalı (veya Orta)",
+        "why": "Pahalı ekran alanı tekniği; kapatmak FPS'i belirgin artırır.",
+        "tier": "all"
+      },
+      {
+        "setting": "Gölge Kalitesi",
+        "value": "Orta",
+        "why": "Dengeli; Düşük'te görsel kayıp belirgin.",
+        "tier": "all"
+      },
+      {
+        "setting": "Partikül Kalitesi",
+        "value": "Orta",
+        "why": "Böcek patlamalarında FPS'i korur.",
+        "tier": "all"
+      },
+      {
+        "setting": "Hareket Bulanıklığı (Motion Blur)",
+        "value": "Kapalı",
+        "why": "Netlik.",
+        "tier": "all"
+      },
+      {
+        "setting": "Dikey Eşitleme (V-Sync)",
+        "value": "Kapalı",
+        "why": "VRR + KWin AllowTearing.",
+        "tier": "all"
+      },
+      {
+        "setting": "Maksimum FPS",
+        "value": "Monitör Hz (ör. 120)",
+        "why": "Sabit kare hızı, düşük gecikme.",
+        "tier": "all"
+      }
+    ],
+    "tips": [
+      "DX12 shader derlemesi ilk maçlarda takılabilir; birkaç görevden sonra belirgin azalır.",
+      "NVIDIA'da Wayland performansı düşükse PROTON_ENABLE_WAYLAND=1 kaldırın veya X11 + gamescope kullanın.",
+      "Ses çıtırtısı için PULSE_LATENCY_MSEC=84 ekleyin; PipeWire RT önceliği de yardımcı olur.",
+      "Steam shader pre-caching büyük önbellek üretir; 'Shader önbelleğini temizle' güvenle kullanılabilir."
+    ],
+    "known_issues": [
+      "nProtect GameGuard Proton'da çalışır; bazı Proton sürümlerinde başlatma hatası verir — Proton-CachyOS/GE güncelleyin.",
+      "DX12'de bazı AMD sürücülerinde çökme; --use-d3d11 (HDR yok) alternatif."
+    ],
+    "proton_notes": "Proton-CachyOS / GE-Proton / Experimental. GameGuard kullanıcı alanında çalışır, çekirdek modülü gerektirmez.",
+    "cache_extra": [],
+    "sources": [
+      [
+        "ProtonDB — Helldivers 2",
+        "https://www.protondb.com/app/553850"
+      ],
+      [
+        "PCGamingWiki — Helldivers 2",
+        "https://www.pcgamingwiki.com/wiki/Helldivers_2"
+      ],
+      [
+        "Steam — Helldivers 2",
+        "https://store.steampowered.com/app/553850/"
+      ],
+      [
+        "CachyOS Wiki — Gaming",
+        "https://wiki.cachyos.org/"
+      ]
+    ]
+  },
+  {
+    "id": "black-myth-wukong",
+    "name": "Black Myth: Wukong",
+    "steam_appid": 2358720,
+    "mode": "proton",
+    "accent": "#e879f9",
+    "summary": "Unreal Engine 5 + DX12. Lumen ve yüksek doku ayarları ağırdır; upscaler (DLSS/FSR/XeSS) ve Ray Tracing kapalı olmadan 60 FPS zordur.",
+    "tags": [
+      "action rpg",
+      "unreal engine 5",
+      "dx12"
+    ],
+    "tweak_ids": [
+      "max_map_count",
+      "cpu_performance",
+      "epp_performance",
+      "scx_bpfland",
+      "zram",
+      "swappiness",
+      "thp_madvise",
+      "kwin_tearing",
+      "gamemode",
+      "mangohud",
+      "game_performance",
+      "shader_cache_size",
+      "nvidia_max_perf",
+      "amd_gpu_perf"
+    ],
+    "launch": {
+      "env": [],
+      "wrappers": [
+        "gamemoderun",
+        "mangohud"
+      ],
+      "game_args": [],
+      "gamescope_args": [
+        "-f"
+      ],
+      "abrek_wrap": false
+    },
+    "launch_presets": [
+      {
+        "label": "Wayland Proton + GameMode",
+        "description": "Proton'un Wayland yolunu dener; sorun olursa kaldırın.",
+        "options": "PROTON_ENABLE_WAYLAND=1 gamemoderun mangohud %command%"
+      },
+      {
+        "label": "X11 güvenli mod (PROTON_ENABLE_WAYLAND=0)",
+        "description": "NVIDIA + Wayland'de siyah ekran/FPS düşüşü olursa.",
+        "options": "PROTON_ENABLE_WAYLAND=0 gamemoderun %command%"
+      },
+      {
+        "label": "CachyOS game-performance",
+        "description": "PPD performance otomatik.",
+        "options": "PROTON_ENABLE_WAYLAND=1 game-performance mangohud %command%"
+      },
+      {
+        "label": "Overlay'siz (LD_PRELOAD temiz)",
+        "description": "Steam overlay'i kapatır; UE5 oyunlarında stutter'ı azaltabilir.",
+        "options": "LD_PRELOAD=\"\" PROTON_ENABLE_WAYLAND=1 gamemoderun %command%"
+      }
+    ],
+    "graphics": [
+      {
+        "setting": "Yükseltme (DLSS / FSR / XeSS)",
+        "value": "Kalite",
+        "why": "UE5 ağır; upscaler 60 FPS için neredeyse zorunlu.",
+        "tier": "all"
+      },
+      {
+        "setting": "Frame Generation",
+        "value": "Kapalı (60 altı) / Açık (60+ Hz)",
+        "why": "Taban FPS yeterliyken akıcılık sağlar; aksi halde gecikme ekler.",
+        "tier": "all"
+      },
+      {
+        "setting": "Ray Tracing",
+        "value": "Kapalı",
+        "why": "Proton'da RT çok ağır; FPS'i yarıdan fazla düşürür.",
+        "tier": "all"
+      },
+      {
+        "setting": "Görsel Kalite",
+        "value": "Orta",
+        "why": "Dengeli; Yüksek'te maliyet hızla artar.",
+        "tier": "all"
+      },
+      {
+        "setting": "Gölge Kalitesi",
+        "value": "Orta",
+        "why": "Dengeli.",
+        "tier": "all"
+      },
+      {
+        "setting": "Doku Kalitesi",
+        "value": "Yüksek",
+        "why": "12 GB+ VRAM.",
+        "tier": "high"
+      },
+      {
+        "setting": "Doku Kalitesi",
+        "value": "Orta",
+        "why": "6-8 GB VRAM.",
+        "tier": "low"
+      },
+      {
+        "setting": "Doku Kalitesi",
+        "value": "Orta",
+        "why": "8 GB VRAM.",
+        "tier": "mid"
+      },
+      {
+        "setting": "Saç (Hair Strand)",
+        "value": "Orta (veya Kapalı)",
+        "why": "UE5 saç/sakal strand sistemi pahalıdır; kapatmak gözle görülür FPS kazandırır.",
+        "tier": "all"
+      },
+      {
+        "setting": "Bitki Örtüsü Yoğunluğu",
+        "value": "Orta",
+        "why": "Orman sahnelerinde GPU yükünü azaltır.",
+        "tier": "all"
+      },
+      {
+        "setting": "Küresel Aydınlatma (Lumen)",
+        "value": "Orta (veya Kapalı)",
+        "why": "UE5 Lumen sahne başına çok pahalıdır.",
+        "tier": "all"
+      },
+      {
+        "setting": "Hareket Bulanıklığı (Motion Blur)",
+        "value": "Kapalı",
+        "why": "Netlik.",
+        "tier": "all"
+      },
+      {
+        "setting": "Dikey Eşitleme (V-Sync)",
+        "value": "Kapalı",
+        "why": "VRR + KWin AllowTearing.",
+        "tier": "all"
+      }
+    ],
+    "tips": [
+      "UE5 oyunu; ilk açılışta shader derlemesi uzun sürebilir, sabırla bekleyin.",
+      "Upscaler olmadan 1080p'de bile ağırdır; DLSS/FSR/XeSS Kalite kullanın.",
+      "Ray Tracing kapalıyken VKD3D yükü azalır; 60 FPS hedefi için RT'yi açmayın.",
+      "8 GB VRAM'de doku ayarlarını Orta'da tutun; VRAM aşımı belirgin stutter yapar."
+    ],
+    "known_issues": [
+      "Benchmark aracı Proton'da bazen çökebilir; oyunu doğrudan başlatın.",
+      "10 GB altı VRAM'de yüksek doku ayarlarında takılma.",
+      "Wayland'de bazı sürücülerde siyah ekran; PROTON_ENABLE_WAYLAND'ı kaldırın."
+    ],
+    "proton_notes": "Proton-CachyOS / GE-Proton / Experimental. VKD3D-Proton (DX12) kullanır; UE5 shader derlemesi için geniş shader önbelleği (12 GB) faydalıdır.",
+    "cache_extra": [],
+    "sources": [
+      [
+        "ProtonDB — Black Myth: Wukong",
+        "https://www.protondb.com/app/2358720"
+      ],
+      [
+        "PCGamingWiki — Black Myth: Wukong",
+        "https://www.pcgamingwiki.com/wiki/Black_Myth:_Wukong"
+      ],
+      [
+        "Steam — Black Myth: Wukong",
+        "https://store.steampowered.com/app/2358720/"
+      ],
+      [
+        "CachyOS Wiki — Gaming",
+        "https://wiki.cachyos.org/"
+      ]
+    ]
+  }
+]

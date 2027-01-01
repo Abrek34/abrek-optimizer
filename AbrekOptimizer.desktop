@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Abrek Optimizer
+Comment=Linux sistem temizleme ve oyun performansı aracı
+Exec=abrek-optimizer
+TryExec=abrek-optimizer
+Icon=abrekoptimizer
+Terminal=false
+Categories=System;Utility;
+Keywords=cleaner;optimizer;gaming;performance;
+StartupWMClass=abrek-optimizer
