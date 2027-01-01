@@ -16,14 +16,14 @@ echo "[check] 2/5 Biçim (cargo fmt --check)"
 cargo fmt --all -- --check
 
 echo "[check] 3/5 Clippy (-D warnings)"
-cargo clippy --all-targets -- -D warnings
+cargo clippy --locked --all-targets -- -D warnings
 
 echo "[check] 4/5 Testler"
-cargo test --all-targets
+cargo test --locked --all-targets
 
 echo "[check] 5/5 CLI duman testi"
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
-cargo build --quiet
+cargo build --quiet --locked
 BIN="$ROOT_DIR/target/debug/abrek-optimizer"
 OYUNMODU="$ROOT_DIR/target/debug/oyunmodu"
 "$BIN" --version | grep -Fq "$VERSION"
@@ -31,7 +31,12 @@ OYUNMODU="$ROOT_DIR/target/debug/oyunmodu"
 "$BIN" --doctor --json >/dev/null || true
 "$OYUNMODU" --version | grep -Fq "$VERSION"
 "$OYUNMODU" --help | grep -Fq -- "kesif"
+"$OYUNMODU" --help | grep -Fq -- "kiyasla"
 "$OYUNMODU" kesif --json | grep -Fq '"stage": 0'
+SMOKE_DIR="$(mktemp -d)"
+trap 'rm -rf "$SMOKE_DIR"' EXIT
+printf 'fps,frametime,elapsed\n100,10.0,0.0\n50,20.0,0.1\n' >"$SMOKE_DIR/log.csv"
+"$OYUNMODU" analiz "$SMOKE_DIR/log.csv" --json | grep -Fq '"samples": 2'
 [ -x "$ROOT_DIR/assets/privhelper.py" ] || {
     echo "[check] HATA: assets/privhelper.py çalıştırılabilir değil" >&2
     exit 1

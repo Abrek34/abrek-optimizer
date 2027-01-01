@@ -2,6 +2,7 @@
 name = "abrek-optimizer"
 version = "0.5.1"
 edition = "2021"
+default-run = "abrek-optimizer"
 description = "Linux için kaldırma, sistem temizleme ve performans aracı (Rust port)"
 license = "GPL-3.0-or-later"
 

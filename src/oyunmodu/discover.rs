@@ -760,7 +760,7 @@ impl DiscoveryReport {
             }
         }
         out.push_str(
-            "\nBu rapor salt okunurdur; hiçbir ayar değiştirilmedi. Sonraki aşama: kıyaslama aracı.\n",
+            "\nBu rapor salt okunurdur; hiçbir ayar değiştirilmedi. 1. aşama kıyaslama: oyunmodu kiyasla.\n",
         );
         out
     }

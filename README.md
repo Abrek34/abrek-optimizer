@@ -114,15 +114,17 @@ abrek-optimizer --game 730 %command%
 oyun bittikten sonra ayarları geri yükler; yarıda kesilen oturumlar `--recover` ile
 temizlenir.
 
-## Oyunmodu CLI (0. aşama: keşif)
+## Oyunmodu CLI (0. aşama: keşif, 1. aşama: kıyaslama)
 
 `oyunmodu`, ölçüm tabanlı oyun performansı yardımcısıdır. Hiçbir kazancı ölçmeden
 iddia etmez; bir ayarı değiştirmeden önce eski değeri kaydeder ve değişikliği geri
-alınabilir yapar. Bu sürümde yalnızca **0. aşama (keşif)** hazırdır:
+alınabilir yapar. **0. aşama (keşif)** ve **1. aşama (MangoHud CSV analizi + turlu
+istatistiksel kıyaslama + doğrulama turu)** hazırdır:
 
 ```bash
 oyunmodu kesif            # İnsan okunur sistem raporu (salt okunur)
 oyunmodu kesif --json     # Makine okunur JSON raporu (stage: 0, readonly: true)
+oyunmodu analiz log.csv   # Tek MangoHud CSV'sinin istatistikleri (salt okunur)
 oyunmodu --help
 ```
 
@@ -140,6 +142,75 @@ Rapor içeriği:
 Keşif komutu hiçbir dosyayı yazmaz, servis/ayar değiştirmez; yalnızca `/sys`, `/proc`,
 `/etc/os-release` okur ve `systemctl show` (salt okunur) ile araç konumlarını sorgular.
 GUI'de aynı rapor **Oyun Modu → Sistem Analizi** alt sekmesinde görüntülenir.
+
+### 1. aşama: MangoHud CSV analizi ve turlu kıyaslama
+
+Tek bir log için:
+
+```bash
+oyunmodu analiz ~/MangoHud/game.csv
+oyunmodu analiz game.csv --isinma 15 --log-araligi-ms 0 --json
+```
+
+- CSV başlığı korunur (`;`/sekme/virgül ayırıcıları ve tırnaklı ondalık virgül desteklenir);
+  `fps` zorunlu, `frametime` yoksa veya bozuksa **sessizce geçilmez**, uyarıyla
+  `1000/fps`'ten türetilir (`frametime_derived: true`).
+- `--log-araligi-ms 0` kare modu (her satır bir kare; ağırlık 1), `>0` zaman modu
+  (ağırlık `elapsed` farkı) olarak hesaplanır. `--isinma` için `elapsed` sütunu gerekir.
+- Ortalama FPS ağırlıklı ortalama frametime'dan (`1000/ort. ft`) hesaplanır; p50/p95/p99
+  frametime, %1 ve %0,1 low (en yavaş kuyruk) ile ağırlıklı CPU/GPU yükü raporlanır.
+  Geçersiz satırlar, ısınmada atılanlar ve eksik sütunlar uyarı olarak listelenir.
+- %0,1 low yalnızca bilgi amaçlıdır; nihai karar ortalama FPS ve %1 low'a dayanır.
+
+Turlu kıyaslama her iki faz için de ham logları ve meta veriyi arşivler
+(`$ABREK_STATE_DIR/oyunmodu/rounds/<tur>/`), yeniden ayrıştırır ve SHA-256 ile
+bütünlüğü doğrular:
+
+```bash
+# 1) Turu başlat (meta veri sabitlenir; ayarların SHA-256'sı hesaplanır)
+oyunmodu kiyasla baslat --ad cs2-ayar-a --oyun cs2 --appid 730 \
+  --sahne "awp_map bot maçı" --ayarlar "rekabetçi 1920x1080, fps_max 0" \
+  --cozunurluk 1920x1080 --surum surucu=ornek-gpu --log-araligi-ms 0 \
+  --log-suresi-s 60 --isinma 15 --esik 1.0
+
+# 2) En az 7 baseline + 7 candidate koşusunu DÖNÜŞÜMLÜ sırayla ekle
+for i in $(seq 1 7); do
+  oyunmodu kiyasla ekle --tur cs2-ayar-a --faz baseline  --log logs/b$i.csv
+  oyunmodu kiyasla ekle --tur cs2-ayar-a --faz candidate --log logs/c$i.csv
+done
+
+# 3) Ön rapor (tek tur; nihai iddia için doğrulama gerekli uyarısı verir)
+oyunmodu kiyasla rapor --tur cs2-ayar-a
+
+# 4) Aynı alanlarla AYRI bir doğrulama turu başlat (--ad cs2-ayar-a-dogrulama),
+#    baseline + candidate koşularını yeniden ölçüp 7+7 dönüşümlü ekle,
+#    ardından nihai raporu üret:
+oyunmodu kiyasla rapor --tur cs2-ayar-a --dogrulama cs2-ayar-a-dogrulama
+oyunmodu kiyasla rapor --tur cs2-ayar-a --dogrulama cs2-ayar-a-dogrulama --json
+oyunmodu kiyasla listele
+```
+
+İstatistik kuralları:
+
+- **En az 7 geçerli koşu/faz** ve dönüşümlü sıra (en fazla 2 ardışık aynı faz) zorunludur;
+  eksikse veya sıra bozuksa tur `yetersiz veri` olur.
+- Geçersiz/bozuk/özeti uyuşmayan koşular **sebebiyle birlikte dışlanır** ve raporda
+  gösterilir; sessizce tahrif edilmiş log kullanılmaz.
+- Fark için %95 güven aralığı, baseline koşularının deterministik bootstrap'i (10.000
+  yeniden örnekleme) ile hesaplanır; MDE baseline CV'sinden türetilir
+  (`2.801585 × CV% × sqrt(2/n)`). Karar için GA sıfırı dışlamalı **ve** etki
+  `max(ilan edilen eşik, MDE)` üstünde olmalıdır.
+- **Kazanç** ancak ortalama FPS ve %1 low birlikte güvenilir kazanç gösterirse;
+  birincil metriklerden biri güvenilir gerileme gösterirse sonuç **gerileme**dir.
+- Tek turdaki kazanç/gerileme nihai değildir: doğrulama turu aynı oyun/appid/sahne/
+  ayar hash'i/çözünürlük/log aralığı/ısınma/eşik/sürümlerle uyumlu olmalı ve aynı yönü
+  göstermelidir. Aksi halde sonuç `belirsiz / doğrulanamadı` (veya `yetersiz veri`) olur.
+- Hiçbir sistem ayarı değiştirilmez; yalnızca durum dizinine arşiv yazılır. Yüzdeler
+  ölçülen sahne ve ayarlara özeldir; başka oyuna/sisteme genellenemez.
+
+MangoHud'u `log_interval` (0 = kare modu, >0 = ms zaman aralığı) ve istenirse
+`log_duration` ile çalıştırıp oluşan CSV'yi `ekle --log` ile verin. Aynı dosyayı
+iki faza da eklemeyin; `ekle` sırayı otomatik numaralandırır.
 
 ## Ayrıcalıklı İşlem Modeli (privhelper)
 
@@ -162,7 +233,7 @@ Yardımcı bulunamazsa veya `pkexec` yoksa ayrıcalıklı işlemler hata mesajı
 
 | Amaç | Varsayılan | Geçersiz kılma |
 | --- | --- | --- |
-| Durum (`abrek.log`, `history.jsonl`, `trend.jsonl`, snapshot'lar, bekleyen oturum) | `~/.local/state/abrek` | `ABREK_STATE_DIR` veya `XDG_STATE_HOME` |
+| Durum (`abrek.log`, `history.jsonl`, `trend.jsonl`, snapshot'lar, bekleyen oturum, `oyunmodu/rounds/` arşivi) | `~/.local/state/abrek` | `ABREK_STATE_DIR` veya `XDG_STATE_HOME` |
 | Yapılandırma (`profiles.json`, `settings.json`) | `~/.config/abrek` | `ABREK_CONFIG_DIR` veya `XDG_CONFIG_HOME` |
 | Özel ayrıcalıklı yardımcı yolu | — | `ABREK_PRIVHELPER` |
 | Ev dizini | `$HOME` | `HOME` |
@@ -196,7 +267,7 @@ ortam değişkenleriyle izole edilebilir.
 | `core/gameopt/*` | `core/gameopt/*` (models, helpers, detect, commands, recommendations) |
 | `core/games/*` | `core/games/*` (models, library, cache, tweaks, launch) |
 | `ui/*` | `ui/main_window.rs`, `ui/theme.rs` (egui) |
-| — (yeni) | `oyunmodu/` (`topology`, `irq`, `discover`) + `bin/oyunmodu.rs` |
+| — (yeni) | `oyunmodu/` (`topology`, `irq`, `discover`, `bench`) + `bin/oyunmodu.rs` |
 | `privhelper.py` | `assets/privhelper.py` (değiştirilmeden kopyalanır) |
 
 ## Testler ve CI
@@ -211,11 +282,16 @@ bash scripts/check.sh         # kabuk sözdizimi + fmt + clippy + test + CLI dum
 - Birim testleri çekirdek modüllerin içindedir (`#[cfg(test)] mod tests`); ortam
   değiştiren testler `paths::TEST_ENV_LOCK` + `paths::EnvGuard` kullanır.
 - `tests/cli.rs` derlenmiş ikilileri çalıştırarak `--version`, `--help`,
-  `--doctor --json`, `--game` ve `oyunmodu kesif [--json]` doğrulamalarını sınar.
+  `--doctor --json`, `--game`, `oyunmodu kesif [--json]`, `oyunmodu analiz` ve
+  `oyunmodu kiyasla` (arşiv + rapor + doğrulama uyarısı) doğrulamalarını sınar.
 - `oyunmodu` birim testleri fikstür `/sys` + `/proc` ağaçlarıyla topoloji, IRQ ve keşif
-  raporunu deterministik olarak sınar.
-- GitHub Actions iş akışı (`.github/workflows/ci.yml`): fmt, clippy, test, release
-  derlemesi ve CLI duman testleri.
+  raporunu; `bench` testleri SHA-256 vektörleri, kare/zaman modu ayrıştırma, ısınma,
+  geçersiz satır/eksik frametime uyarıları, bootstrap GA/MDE kararı, sıra ihlali,
+  tahrif edilmiş log dışlama ve doğrulama turu akışını geçici durum dizinlerinde
+  (`ABREK_STATE_DIR`) sınar; testler sistem ayarı değiştirmez.
+- GitHub Actions iş akışı (`.github/workflows/ci.yml`): kabuk sözdizimi, `--locked`
+  fmt/clippy/test, release derlemesi ve CLI duman testleri (`kesif`, `analiz`,
+  `kiyasla`).
 
 ## Tasarım Notları
 

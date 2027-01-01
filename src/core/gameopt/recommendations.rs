@@ -32,7 +32,7 @@ pub fn recommended_for_competitive_fps(st: &Status) -> Vec<Recommendation> {
     if !st.cpu_governor.is_empty() && st.cpu_governor != "performance" {
         recs.push(Recommendation {
             title: "CPU governor: performance".into(),
-            rationale: format!("Şu an '{}'. 'performance' governor frekansı sabit yüksekte tutar; oyunlarda 1% low FPS değerlerini iyileştirir ve anlık takılmaları azaltır.", st.cpu_governor),
+            rationale: format!("Şu an '{}'. 'performance' governor frekansın düşmesini engeller; FPS ve 1% low üzerindeki etkisi donanıma göre değişir ve ölçülmelidir.", st.cpu_governor),
             commands: vec![cmd_set_governor("performance")],
             severity: "critical".into(),
         });
@@ -60,7 +60,7 @@ pub fn recommended_for_competitive_fps(st: &Status) -> Vec<Recommendation> {
         };
         recs.push(Recommendation {
             title: "scx_bpfland Gaming scheduler".into(),
-            rationale: format!("{}scx_bpfland hybrid CPU'larda en stabil seçenek; scx_lavd'da bilinen bellek sızıntısı (#3340) var.", reason),
+            rationale: format!("{}scx_bpfland oyun odaklı bir sched_ext zamanlayıcısıdır; scx_lavd ve varsayılan EEVDF ile farkı bu makinede ölçümle karşılaştırılmalıdır.", reason),
             commands: vec![cmd_scx_set_scheduler("scx_bpfland", "gaming")],
             severity: "warn".into(),
         });
@@ -70,7 +70,7 @@ pub fn recommended_for_competitive_fps(st: &Status) -> Vec<Recommendation> {
     if (st.tcp_cc != "bbr" && st.tcp_cc != "bbr3") || st.tcp_qdisc != "fq" {
         recs.push(Recommendation {
             title: "TCP BBR + fq qdisc (online oyun gecikmesi)".into(),
-            rationale: format!("Şu an '{} / {}'. BBR + fq paket jitter'ı ve ping dalgalanmasını azaltır; CS2 / Valorant gibi online oyunlarda gecikmeyi düşürür.", if st.tcp_cc.is_empty(){"bilinmiyor"} else {&st.tcp_cc}, if st.tcp_qdisc.is_empty(){"bilinmiyor"} else {&st.tcp_qdisc}),
+            rationale: format!("Şu an '{} / {}'. BBR + fq, kayıp/gecikme koşullarına göre paket zamanlamasını değiştirir; online oyun gecikmesi üzerindeki etkisi ölçülmelidir (garanti ping düşüşü değildir).", if st.tcp_cc.is_empty(){"bilinmiyor"} else {&st.tcp_cc}, if st.tcp_qdisc.is_empty(){"bilinmiyor"} else {&st.tcp_qdisc}),
             commands: vec![cmd_enable_bbr(true)],
             severity: "warn".into(),
         });
@@ -92,7 +92,7 @@ pub fn recommended_for_competitive_fps(st: &Status) -> Vec<Recommendation> {
 
     // 8) AMD 3D V-Cache
     if !st.amd_x3d_mode.is_empty() && st.amd_x3d_mode != "cache" {
-        recs.push(Recommendation { title: "AMD 3D V-Cache: cache modu".into(), rationale: format!("Şu an '{}'. Oyunlar V-Cache CCD'sinden büyük fayda görür (7950X3D / 7900X3D / 9950X3D vs.) — %15-25 FPS artışı raporlanmıştır.", st.amd_x3d_mode), commands: vec![cmd_amd_x3d_mode("cache", &st.amd_x3d_path)], severity: "critical".into() });
+        recs.push(Recommendation { title: "AMD 3D V-Cache: cache modu".into(), rationale: format!("Şu an '{}'. 3D V-Cache'li CCD'nin oyun performansına katkısı iş yüküne ve çözünürlüğe göre değişir; 'cache' modu oyunlar için genellikle önerilir, ancak kazancı bu makinede ölçülmelidir.", st.amd_x3d_mode), commands: vec![cmd_amd_x3d_mode("cache", &st.amd_x3d_path)], severity: "critical".into() });
     }
 
     // 9) NVIDIA prefer max perf
@@ -105,9 +105,17 @@ pub fn recommended_for_competitive_fps(st: &Status) -> Vec<Recommendation> {
         recs.push(Recommendation { title: "AMD GPU: power_dpm_force_performance_level=high".into(), rationale: format!("Şu an '{}' seviyesinde. 'auto' kaldığında oyun sırasında GPU clock'ları düşebilir; bu da düşük FPS ve stutter yapar. 'high' clock'ları yukarıda tutar. Oturumluktur (yeniden başlatmada sıfırlanır).", st.amd_gpu_level), commands: vec![cmd_amd_gpu_perf_level("high")], severity: "warn".into() });
     }
 
-    // 11) ananicy-cpp
-    if st.has_ananicy_cpp && st.ananicy_service != "active" {
-        recs.push(Recommendation { title: "ananicy-cpp servisini aç".into(), rationale: "ananicy-cpp servisi kapalı olduğu için oyun süreçlerine otomatik yüksek öncelik (nice / scheduler) verilmiyor; arka plan görevleri CPU'yu oyunla paylaşır ve mikro takılmalar artabilir.".into(), commands: vec![cmd_enable_service("ananicy-cpp.service", true)], severity: "info".into() });
+    // 11) ananicy-cpp — GameMode varsa çakışmayı önlemek için kapatmayı öner;
+    // yoksa ve kapalıysa açmayı öner. İki tweak birbirine zıt öneri üretmemeli.
+    if st.has_ananicy_cpp && st.has_gamemode && st.ananicy_service == "active" {
+        recs.push(Recommendation {
+            title: "ananicy-cpp servisini kapat (GameMode çakışması)".into(),
+            rationale: "ananicy-cpp ve GameMode birlikte aktifken süreç öncelikleri çakışabilir; ananicy-cpp servisini kapatmak bu çakışmayı önler.".into(),
+            commands: vec![cmd_disable_service("ananicy-cpp.service")],
+            severity: "warn".into(),
+        });
+    } else if st.has_ananicy_cpp && !st.has_gamemode && st.ananicy_service != "active" {
+        recs.push(Recommendation { title: "ananicy-cpp servisini aç".into(), rationale: "ananicy-cpp kurulu ve kapalı; oyun süreçlerine öncelik vermesi için açılabilir (GameMode kurulu değil). Etkisi ölçülmelidir.".into(), commands: vec![cmd_enable_service("ananicy-cpp.service", true)], severity: "info".into() });
     }
 
     // 12) KWin AllowTearing
@@ -136,9 +144,10 @@ pub fn recommended_for_competitive_fps(st: &Status) -> Vec<Recommendation> {
         recs.push(Recommendation { title: "THP: madvise'e dön (always yerine)".into(), rationale: "Şu an 'always'. Kernel her bellek ayırmada hugepage aradığı için oyunlarda gecikme sıçramaları (latency spike) ve stutter oluşabilir; 'madvise' aynı faydayı daha kontrollü verir.".into(), commands: vec![cmd_set_thp("madvise")], severity: "warn".into() });
     }
 
-    // 16) PipeWire RT
+    // 16) PipeWire RT — kalıcıdır ve oyunmodu ölçüm kapsamı dışındadır; yalnızca
+    // ses çıtırtısı sorunu için bilgilendirme amaçlı önerilir, FPS kazancı iddia etmez.
     if !st.pipewire_rt {
-        recs.push(Recommendation { title: "PipeWire RT önceliği".into(), rationale: "PipeWire gerçek zamanlı öncelik almadığı için yoğun oyunlarda ses takılmaları ve çatlamalar olabilir. Bu ayar ses sunucusuna RT önceliği verir (yeniden oturum açmak gerekebilir).".into(), commands: vec![cmd_pipewire_rt()], severity: "info".into() });
+        recs.push(Recommendation { title: "PipeWire RT önceliği (kalıcı; ses için)".into(), rationale: "PipeWire gerçek zamanlı öncelik almadığı için yoğun oyunlarda ses takılmaları ve çatlamalar olabilir. Bu ayar kalıcıdır (yeniden oturum açmak gerekebilir) ve FPS kazancı garanti etmez; oyunmodu ölçüm kapsamı dışındadır.".into(), commands: vec![cmd_pipewire_rt()], severity: "info".into() });
     }
 
     // 17) Oyun araçları
@@ -272,6 +281,49 @@ mod tests {
         };
         let recs = recommended_for_competitive_fps(&st);
         assert!(recs.iter().all(|r| !r.title.contains("AMD GPU")));
+    }
+
+    #[test]
+    fn ananicy_recommendation_matches_gamemode_conflict_rule() {
+        // GameMode varken ananicy-cpp kapalıysa "aç" önerisi üretilmemeli.
+        let st = Status {
+            has_ananicy_cpp: true,
+            ananicy_service: "failed".into(),
+            has_gamemode: true,
+            ..base_status()
+        };
+        let recs = recommended_for_competitive_fps(&st);
+        assert!(recs.iter().all(|r| !r.title.contains("ananicy")));
+
+        // GameMode varken ananicy-cpp aktifse kapatmayı öner (tweak ile aynı yön).
+        let st_active = Status {
+            has_ananicy_cpp: true,
+            ananicy_service: "active".into(),
+            has_gamemode: true,
+            ..base_status()
+        };
+        let recs = recommended_for_competitive_fps(&st_active);
+        let close: Vec<_> = recs
+            .iter()
+            .filter(|r| r.title.contains("ananicy") && r.title.contains("kapat"))
+            .collect();
+        assert_eq!(close.len(), 1);
+        assert_eq!(close[0].commands[0].ops[0]["action"], "disable");
+
+        // GameMode yoksa ve ananicy-cpp kapalıysa açma önerisi bilgilendirme olarak kalır.
+        let st_no_gm = Status {
+            has_ananicy_cpp: true,
+            ananicy_service: "failed".into(),
+            has_gamemode: false,
+            ..base_status()
+        };
+        let recs = recommended_for_competitive_fps(&st_no_gm);
+        let enable: Vec<_> = recs
+            .iter()
+            .filter(|r| r.title.contains("ananicy") && r.title.contains("aç"))
+            .collect();
+        assert_eq!(enable.len(), 1);
+        assert_eq!(enable[0].commands[0].ops[0]["action"], "enable");
     }
 
     #[test]

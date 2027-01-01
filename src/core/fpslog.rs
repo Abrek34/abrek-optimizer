@@ -92,18 +92,21 @@ impl FpsComparison {
         pct(self.before.min_fps, self.after.min_fps)
     }
 
-    /// Kısa Türkçe sonuç değerlendirmesi.
+    /// Kısa, sezgisel Türkçe sonuç değerlendirmesi.
+    ///
+    /// Bu etiket tek bir önce/sonra çiftine ve sabit eşiklere dayanır; istatistiksel
+    /// kanıt değildir. Ayrıntılı kıyaslama için `oyunmodu kiyasla` kullanılmalıdır.
     pub fn verdict(&self) -> &'static str {
         let avg = self.avg_pct();
         let low = self.low_pct();
         if avg >= 3.0 && low >= 3.0 {
-            "belirgin kazanç"
+            "sezgisel: olası kazanç (tek çift; doğrulanmadı)"
         } else if avg >= 1.0 || low >= 3.0 {
-            "küçük kazanç"
+            "sezgisel: küçük olası kazanç (doğrulanmadı)"
         } else if avg <= -3.0 || low <= -3.0 {
-            "gerileme"
+            "sezgisel: olası gerileme (doğrulanmadı)"
         } else {
-            "fark yok / ölçüm gürültüsü"
+            "sezgisel: fark ayırt edilemiyor (gürültü olabilir)"
         }
     }
 }
@@ -390,6 +393,7 @@ pub fn format_comparison(cmp: &FpsComparison) -> String {
             cmp.min_pct()
         ),
         format!("Sonuç: {}", cmp.verdict()),
+        "Not: Bu tek çiftlik sezgisel karşılaştırmadır; istatistiksel kanıt için `oyunmodu kiyasla` kullanın.".to_string(),
     ];
     lines.join("\n")
 }
@@ -593,11 +597,12 @@ mod tests {
         let cmp = compare(&b, &a).unwrap();
         assert!((cmp.avg_delta() - 15.0).abs() < 1e-6);
         assert!((cmp.avg_pct() - 25.0).abs() < 1e-6);
-        assert_eq!(cmp.verdict(), "belirgin kazanç");
+        assert!(cmp.verdict().contains("doğrulanmadı"));
         assert!(format_comparison(&cmp).contains("Ortalama FPS: 60.0 → 75.0"));
+        assert!(format_comparison(&cmp).contains("oyunmodu kiyasla"));
         assert!(format_stats(&a).contains("1% low"));
         let worse = compare(&a, &b).unwrap();
-        assert_eq!(worse.verdict(), "gerileme");
+        assert!(worse.verdict().contains("gerileme"));
         let empty = FpsStats::default();
         assert!(compare(&empty, &a).is_err());
         assert!(parse_file(&tmp.join("yok.csv")).is_err());
@@ -641,11 +646,11 @@ mod tests {
                 .verdict()
                 .to_string()
         };
-        assert_eq!(cmp(60.0, 62.0, 30.0, 31.0), "belirgin kazanç");
-        assert_eq!(cmp(60.0, 61.0, 30.0, 30.2), "küçük kazanç");
-        assert_eq!(cmp(60.0, 60.0, 30.0, 31.0), "küçük kazanç");
-        assert_eq!(cmp(60.0, 57.0, 30.0, 30.0), "gerileme");
-        assert_eq!(cmp(60.0, 60.0, 30.0, 29.0), "gerileme");
-        assert_eq!(cmp(60.0, 60.5, 30.0, 30.1), "fark yok / ölçüm gürültüsü");
+        assert!(cmp(60.0, 62.0, 30.0, 31.0).contains("olası kazanç"));
+        assert!(cmp(60.0, 61.0, 30.0, 30.2).contains("küçük olası kazanç"));
+        assert!(cmp(60.0, 60.0, 30.0, 31.0).contains("küçük olası kazanç"));
+        assert!(cmp(60.0, 57.0, 30.0, 30.0).contains("gerileme"));
+        assert!(cmp(60.0, 60.0, 30.0, 29.0).contains("gerileme"));
+        assert!(cmp(60.0, 60.5, 30.0, 30.1).contains("fark ayırt edilemiyor"));
     }
 }

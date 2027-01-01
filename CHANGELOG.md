@@ -1,5 +1,52 @@
 # Değişiklik Günlüğü
 
+## [Yayınlanmadı] — P0 düzeltmeleri + oyunmodu 1. aşama
+
+### Eklenenler
+
+- **oyunmodu 1. aşama — kıyaslama** (`src/oyunmodu/bench.rs`,
+  `src/bin/oyunmodu.rs`):
+  - `oyunmodu analiz <csv> [--isinma S] [--log-araligi-ms MS] [--json]`: MangoHud CSV
+    ayrıştırma (başlık korunur, `;`/sekme/virgül ve tırnaklı ondalık virgül), kare
+    (`log_interval=0`) ve zaman (`>0`, `elapsed` farkı) ağırlıklandırma, ısınma kesimi,
+    ağırlıklı ortalama FPS / p50-p95-p99 frametime / %1 ve %0,1 low / ağırlıklı CPU-GPU
+    yükü. `frametime` eksik veya bozuksa sessiz geri dönüş yok; `1000/fps` türetmesi
+    `frametime_derived` ve uyarıyla bildirilir. Geçersiz satırlar sayılır ve raporlanır.
+  - `oyunmodu kiyasla baslat|ekle|rapor|listele`: ham logları ve meta verileri
+    `$ABREK_STATE_DIR/oyunmodu/rounds/<tur>/` altında arşivler; SHA-256 bütünlük
+    doğrulaması (harici bağımlılık olmadan yerel uygulama), otomatik sıra numarası,
+    ayar hash'i, kernel/OS/MangoHud sürümleri (+ `--surum k=v`).
+  - İstatistiksel karar: en az 7 geçerli koşu/faz, dönüşümlü sıra (en fazla 2 ardışık
+    aynı faz), deterministik bootstrap %95 GA (10.000 yeniden örnekleme), baseline
+    CV'sinden MDE (`2.801585 × CV% × sqrt(2/n)`), ilan edilen eşik ile MDE'nin
+    maksimumu; geçersiz/tahrif edilmiş koşular sebebiyle dışlanır. Kazanç için ortalama
+    FPS ve %1 low birlikte kazanç göstermeli; herhangi bir birincil gerilemede sonuç
+    gerilemedir; %0,1 low yalnızca bilgidir.
+  - Ayrı doğrulama turu (`rapor --tur <birincil> --dogrulama <tur>`): oyun/appid/sahne/
+    ayar hash'i/çözünürlük/log aralığı/ısınma/eşik/sürüm uyumu ve aynı yön şartı;
+    doğrulama yoksa kazanç/gerileme `ön sonuç — doğrulama gerekli` olarak kalır.
+  - Komut takma adları: `analyze`, `compare`; `kiyasla --help` alt komutları listeler.
+  - Testler: SHA-256 vektörleri, kare/zaman modu, ısınma, eksik/bozuk frametime
+    uyarıları, sıfır fark gürültüsünde belirsizlik, enjekte edilmiş kazanç/gerileme,
+    yetersiz/sıra dışı koşular, tahrif edilmiş log dışlama, doğrulama akışı ve
+    uyuşmayan doğrulama reddi (10 yeni birim testi); `analiz` ve `kiyasla` için uçtan
+    uca CLI testleri (toplam 134 birim + 9 CLI testi).
+
+### Değişenler ve düzeltmeler
+
+- **GUI FPS karşılaştırması** (`core::fpslog`): tek çiftlik sabit eşikli sonuç artık
+  "sezgisel … doğrulanmadı" olarak etiketlenir ve istatistiksel kanıt için
+  `oyunmodu kiyasla`'ya yönlendirir; istatistiksel iddia olarak sunulmaz.
+- **Öneri metinleri** (`core::gameopt::recommendations`): ölçülmemiş kazanç iddiaları
+  yumuşatıldı (CPU governor, scx_bpfland, TCP BBR+fq, AMD 3D V-Cache, PipeWire RT
+  kalıcı ve ses odaklı/FPS kapsamı dışı). `ananicy-cpp` önerisi GameMode ile çelişmeyecek
+  şekilde düzeltildi: GameMode varken ve ananicy aktifken kapatma, GameMode yokken ve
+  kapalıyken açma önerilir; test eklendi.
+- `Cargo.toml`: `default-run = "abrek-optimizer"` eklendi.
+- `scripts/check.sh` ve CI: `--locked` clippy/test/build, kabuk sözdizimi, `analiz`
+  duman testi ve `kiyasla --help` kontrolü; `oyunmodu` keşif metni 1. aşamaya işaret eder.
+- `README.md`: 1. aşama iş akışı, istatistik kuralları, arşiv dizini ve test notları.
+
 ## [0.5.1] — Görsel yenileme + oyunmodu 0. aşama (2027-01-01)
 
 ### Eklenenler

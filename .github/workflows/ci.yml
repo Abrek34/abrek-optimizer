@@ -36,17 +36,28 @@ jobs:
       - name: Biçim denetimi
         run: cargo fmt --all -- --check
 
+      - name: Kabuk sözdizimi
+        run: bash -n install.sh install-gui.sh run.sh scripts/check.sh
+
       - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --locked --all-targets -- -D warnings
 
       - name: Testler
-        run: cargo test --all-targets
+        run: cargo test --locked --all-targets
 
       - name: Release derlemesi
-        run: cargo build --release
+        run: cargo build --locked --release
 
       - name: CLI duman testleri
         run: |
           ./target/release/abrek-optimizer --version
           ./target/release/abrek-optimizer --help
-          ./target/release/abrek-optimizer --doctor --json > /dev/null || true
+          set +e
+          ./target/release/abrek-optimizer --doctor --json > /tmp/doctor.json
+          code=$?
+          set -e
+          test "$code" -eq 0 -o "$code" -eq 1
+          ./target/release/oyunmodu --version
+          ./target/release/oyunmodu --help
+          ./target/release/oyunmodu kesif --json | grep -Fq '"stage": 0'
+          ./target/release/oyunmodu kiyasla --help | grep -Fq 'baslat'
