@@ -20,6 +20,7 @@ set -euo pipefail
 APP_ID="abrekoptimizer"
 APP_NAME="Abrek Optimizer"
 BIN_NAME="abrek-optimizer"
+OYUNMODU_BIN="oyunmodu"
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HELPER_SOURCE="$PROJECT_DIR/assets/privhelper.py"
 HELPER_DIR="/usr/local/lib/abrek-optimizer"
@@ -57,12 +58,14 @@ Kullanım: ./install.sh [seçenekler]
       --install-helper   Yalnız ayrıcalıklı yardımcıyı kur ve çık (sudo/root)
       --remove-helper    Yalnız ayrıcalıklı yardımcıyı ve eski sudoers kuralını kaldır
       --check-missing    Eksik paketleri + yardımcı durumunu makine okunur listele
-      --uninstall        Kurulumu kaldır (komut, menü girdisi, ikon)
+      --uninstall        Kurulumu kaldır (komutlar, menü girdisi, ikon)
   -h, --help             Bu yardımı göster
 
 Kaynak ağacından çalıştırıldığında release derlemesi (cargo build --release)
-yapılır; yanında hazır '${BIN_NAME}' ikilisi bulunan dağıtım paketinde
-(Cargo.toml yoksa) derleme yapılmadan hazır ikili kurulur.
+yapılır; yanında hazır '${BIN_NAME}' ve '${OYUNMODU_BIN}' ikilileri bulunan
+dağıtım paketinde (Cargo.toml yoksa) derleme yapılmadan hazır ikililer kurulur.
+Kurulum her iki komutu da içerir: ${BIN_NAME} (GUI/CLI) ve ${OYUNMODU_BIN}
+(ölçüm tabanlı oyun performansı CLI'si; örn. '${OYUNMODU_BIN} kesif').
 
 Ayrıcalıklı işlemler NOPASSWD sudoers yerine pkexec ile çalışan root sahipli
 ${HELPER_FILE} yardımcısı üzerinden yürütülür.
@@ -520,7 +523,7 @@ check_missing() {
 # ---------------------------------------------------------------------------
 
 is_prebuilt() {
-    [ -x "$PROJECT_DIR/$BIN_NAME" ] && [ ! -f "$PROJECT_DIR/Cargo.toml" ]
+    [ -x "$PROJECT_DIR/$BIN_NAME" ] && [ -x "$PROJECT_DIR/$OYUNMODU_BIN" ] && [ ! -f "$PROJECT_DIR/Cargo.toml" ]
 }
 
 ensure_cargo() {
@@ -545,14 +548,16 @@ ensure_cargo() {
 }
 
 BIN_SRC=""
+OYUNMODU_SRC=""
 resolve_binary() {
     if is_prebuilt; then
         BIN_SRC="$PROJECT_DIR/$BIN_NAME"
-        log "Hazır ikili kullanılıyor: $BIN_SRC"
+        OYUNMODU_SRC="$PROJECT_DIR/$OYUNMODU_BIN"
+        log "Hazır ikililer kullanılıyor: $BIN_SRC, $OYUNMODU_SRC"
         return 0
     fi
     if [ ! -f "$PROJECT_DIR/Cargo.toml" ]; then
-        err "Ne Cargo.toml ne de hazır '$BIN_NAME' ikilisi bulundu: $PROJECT_DIR"
+        err "Ne Cargo.toml ne de hazır '$BIN_NAME'/'$OYUNMODU_BIN' ikilileri bulundu: $PROJECT_DIR"
         return 1
     fi
     ensure_cargo || return 1
@@ -562,8 +567,13 @@ resolve_binary() {
         return 1
     fi
     BIN_SRC="$PROJECT_DIR/target/release/$BIN_NAME"
+    OYUNMODU_SRC="$PROJECT_DIR/target/release/$OYUNMODU_BIN"
     if [ ! -x "$BIN_SRC" ]; then
         err "Derleme çıktısı bulunamadı: $BIN_SRC"
+        return 1
+    fi
+    if [ ! -x "$OYUNMODU_SRC" ]; then
+        err "Derleme çıktısı bulunamadı: $OYUNMODU_SRC"
         return 1
     fi
 }
@@ -606,17 +616,20 @@ prefix_default() {
 }
 
 install_user_files() {
-    local prefix bin_dir data_dir app_dir icon_dir bin_path
+    local prefix bin_dir data_dir app_dir icon_dir bin_path oyunmodu_path
     prefix="$(prefix_default)"
     bin_dir="$prefix/bin"
     data_dir="${XDG_DATA_HOME:-$HOME/.local/share}"
     app_dir="$data_dir/applications"
     icon_dir="$data_dir/icons/hicolor/scalable/apps"
     bin_path="$bin_dir/$BIN_NAME"
+    oyunmodu_path="$bin_dir/$OYUNMODU_BIN"
 
     mkdir -p "$bin_dir" "$app_dir" "$icon_dir"
     install -Dm755 "$BIN_SRC" "$bin_path"
+    install -Dm755 "$OYUNMODU_SRC" "$oyunmodu_path"
     log "Komut kuruldu: $bin_path"
+    log "Komut kuruldu: $oyunmodu_path"
 
     write_desktop_entry "$bin_path" > "$app_dir/AbrekOptimizer.desktop"
     chmod 0644 "$app_dir/AbrekOptimizer.desktop"
@@ -641,13 +654,14 @@ install_user_files() {
 }
 
 install_system_files() {
-    local prefix bin_dir share_dir app_dir icon_dir bin_path tmp
+    local prefix bin_dir share_dir app_dir icon_dir bin_path oyunmodu_path tmp
     prefix="$(prefix_default)"
     bin_dir="$prefix/bin"
     share_dir="$prefix/share"
     app_dir="$share_dir/applications"
     icon_dir="$share_dir/icons/hicolor/scalable/apps"
     bin_path="$bin_dir/$BIN_NAME"
+    oyunmodu_path="$bin_dir/$OYUNMODU_BIN"
 
     if ! pm_run install -d -m 0755 "$bin_dir" "$app_dir" "$icon_dir"; then
         err "Sistem dizinleri oluşturulamadı."
@@ -658,6 +672,11 @@ install_system_files() {
         return 1
     fi
     log "Komut kuruldu: $bin_path"
+    if ! pm_run install -m 0755 -o root -g root "$OYUNMODU_SRC" "$oyunmodu_path"; then
+        err "İkili kurulamadı: $oyunmodu_path"
+        return 1
+    fi
+    log "Komut kuruldu: $oyunmodu_path"
 
     tmp="$(mktemp)"
     write_desktop_entry "$bin_path" > "$tmp"
@@ -697,6 +716,7 @@ uninstall_files() {
         icon_dir="$data_dir/icons/hicolor/scalable/apps"
         pm_run rm -f \
             "$prefix/bin/$BIN_NAME" \
+            "$prefix/bin/$OYUNMODU_BIN" \
             "$app_dir/AbrekOptimizer.desktop" \
             "$app_dir/abrekoptimizer.desktop" \
             "$icon_dir/$APP_ID.svg" || warn "Bazı sistem dosyaları kaldırılamadı."
@@ -712,6 +732,7 @@ uninstall_files() {
         icon_dir="$data_dir/icons/hicolor/scalable/apps"
         rm -f \
             "$prefix/bin/$BIN_NAME" \
+            "$prefix/bin/$OYUNMODU_BIN" \
             "$app_dir/AbrekOptimizer.desktop" \
             "$app_dir/abrekoptimizer.desktop" \
             "$icon_dir/$APP_ID.svg"
@@ -819,4 +840,4 @@ if [ "$MODE" = "system" ]; then
 else
     install_user_files
 fi
-log "Kurulum tamam. Çalıştır: $BIN_NAME  (veya ./run.sh)"
+log "Kurulum tamam. Çalıştır: $BIN_NAME  (veya ./run.sh) · oyunmodu için: $OYUNMODU_BIN kesif"

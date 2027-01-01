@@ -615,6 +615,46 @@ fn en_map() -> &'static HashMap<String, String> {
         m.insert("Oyun için gereksiz servisleri kapat".to_string(), "Disable unnecessary services for gaming".to_string());
         m.insert("Seçilen servisler yeniden açılacak ve önyüklemede etkinleştirilecek:\n{services}\n\nÖnce otomatik snapshot alınır.".to_string(), "Selected services will be re-enabled and enabled at boot:\n{services}\n\nAn automatic snapshot will be taken first.".to_string());
         m.insert("Seçilen servisler şimdi kapatılacak ve önyüklemede devre dışı bırakılacak:\n{services}\n\nÖnce otomatik snapshot alınır; 'Son işlemi geri al' ile eski duruma dönebilirsiniz.".to_string(), "Selected services will be stopped now and disabled at boot:\n{services}\n\nAn automatic snapshot will be taken first; you can return to the old state with 'Undo last operation'.".to_string());
+        // Görsel yenileme + oyunmodu 0. aşama keşif ekranı
+        m.insert("MENÜ".to_string(), "MENU".to_string());
+        m.insert("Hazır".to_string(), "Ready".to_string());
+        m.insert("İyi durum".to_string(), "Good".to_string());
+        m.insert("Dikkat".to_string(), "Attention".to_string());
+        m.insert("Kritik".to_string(), "Critical".to_string());
+        m.insert("Süreçler".to_string(), "Processes".to_string());
+        m.insert("Sistem Analizi".to_string(), "System Analysis".to_string());
+        m.insert("0. aşama keşif — salt okunur, hiçbir ayar değiştirilmez.".to_string(), "Stage 0 discovery — read-only, no settings are changed.".to_string());
+        m.insert("Keşif raporu yenilendi".to_string(), "Discovery report refreshed".to_string());
+        m.insert("Ölç, kanıtla, geri al.".to_string(), "Measure, prove, revert.".to_string());
+        m.insert("Sistem & Topoloji".to_string(), "System & Topology".to_string());
+        m.insert("Çekirdek & Zamanlayıcı".to_string(), "Kernel & Scheduler".to_string());
+        m.insert("Araçlar".to_string(), "Tools".to_string());
+        m.insert("GPU & Kesmeler".to_string(), "GPU & Interrupts".to_string());
+        m.insert("Ölçüm Planı (CPU vs GPU)".to_string(), "Measurement Plan (CPU vs GPU)".to_string());
+        m.insert("Bulgular".to_string(), "Findings".to_string());
+        m.insert("Komut satırı: oyunmodu kesif [--json]".to_string(), "Command line: oyunmodu kesif [--json]".to_string());
+        m.insert("Mantıksal / fiziksel çekirdek".to_string(), "Logical / physical cores".to_string());
+        m.insert("Hibrit P/E".to_string(), "Hybrid P/E".to_string());
+        m.insert("Çekirdekler".to_string(), "Cores".to_string());
+        m.insert("destekleniyor".to_string(), "supported".to_string());
+        m.insert("durum".to_string(), "state".to_string());
+        m.insert("çalışan".to_string(), "running".to_string());
+        m.insert("kurulu".to_string(), "installed".to_string());
+        m.insert("kurulu değil".to_string(), "not installed".to_string());
+        m.insert("servis".to_string(), "service".to_string());
+        m.insert("çalışıyor".to_string(), "running".to_string());
+        m.insert("sürücü".to_string(), "driver".to_string());
+        m.insert("Kesme türü".to_string(), "Interrupt type".to_string());
+        m.insert("Hat".to_string(), "Lines".to_string());
+        m.insert("Kesme".to_string(), "Interrupts".to_string());
+        m.insert("Öne çıkan hatlar".to_string(), "Notable lines".to_string());
+        m.insert("sched_ext desteklenmiyor".to_string(), "sched_ext not supported".to_string());
+        m.insert("açık".to_string(), "on".to_string());
+        m.insert("evet".to_string(), "yes".to_string());
+        m.insert("var".to_string(), "available".to_string());
+        m.insert("yok".to_string(), "none".to_string());
+        m.insert("paket".to_string(), "packages".to_string());
+        m.insert("çekirdek".to_string(), "kernel".to_string());
         m
     })
 }

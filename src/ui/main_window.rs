@@ -9,6 +9,7 @@ use crate::core::{
     profiles, services, snapshot, trend, update,
 };
 use crate::i18n;
+use crate::oyunmodu;
 use crate::ui::theme;
 
 type UpdateCheckResult = Result<(Option<update::UpdateInfo>, update::UpdateInfo), String>;
@@ -34,13 +35,14 @@ enum GameSubTab {
     GpuDesktop,
     ToolsServices,
     ProfilesSnapshots,
+    Discovery,
 }
 
 pub fn run() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1320.0, 820.0])
-            .with_min_inner_size([980.0, 640.0])
+            .with_inner_size([1200.0, 720.0])
+            .with_min_inner_size([1000.0, 640.0])
             .with_title(i18n::tr("Abrek Optimizer — Sistem ve Oyun Performansı")),
         ..Default::default()
     };
@@ -149,6 +151,9 @@ struct App {
     // services
     service_statuses: Vec<services::ServiceStatus>,
     service_checked: Vec<bool>,
+
+    // oyunmodu 0. aşama keşif raporu (salt okunur)
+    discovery_report: Option<oyunmodu::discover::DiscoveryReport>,
 }
 
 impl App {
@@ -238,6 +243,7 @@ impl App {
             fps_comparison_text: String::new(),
             service_statuses,
             service_checked: vec![false; sc],
+            discovery_report: None,
         };
         app.refresh_health();
         app.refresh_game_status();
@@ -701,17 +707,35 @@ impl eframe::App for App {
             self.show_search = !self.show_search;
         }
 
-        egui::TopBottomPanel::top("top").show(ctx, |ui| {
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
+        egui::SidePanel::left("nav")
+            .resizable(false)
+            .exact_width(214.0)
+            .frame(
+                egui::Frame::none()
+                    .fill(theme::PANEL)
+                    .inner_margin(egui::Margin::symmetric(12.0, 14.0)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    theme::logo(ui);
+                    ui.vertical(|ui| {
+                        ui.label(
+                            egui::RichText::new("Abrek Optimizer")
+                                .size(17.0)
+                                .strong()
+                                .color(theme::TEXT),
+                        );
+                        theme::muted(ui, &format!("v{} · Rust/egui", env!("CARGO_PKG_VERSION")));
+                    });
+                });
+                ui.add_space(16.0);
                 ui.label(
-                    egui::RichText::new(i18n::tr("Abrek Optimizer"))
-                        .size(20.0)
+                    egui::RichText::new(i18n::tr("MENÜ"))
+                        .size(11.0)
                         .strong()
-                        .color(egui::Color32::from_rgb(120, 200, 255)),
+                        .color(theme::MUTED),
                 );
-                theme::muted(ui, &format!("v{}", env!("CARGO_PKG_VERSION")));
-                ui.separator();
+                ui.add_space(4.0);
                 let nav = [
                     (Tab::Overview, "Özet"),
                     (Tab::Packages, "Paketler / Kaldırma"),
@@ -724,89 +748,117 @@ impl eframe::App for App {
                     (Tab::Report, "Rapor"),
                 ];
                 for (t, label) in nav {
+                    if theme::nav_button(ui, &i18n::tr(label), self.tab == t).clicked() {
+                        self.activate_tab(t);
+                    }
+                    ui.add_space(2.0);
+                }
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
                     if ui
-                        .selectable_label(self.tab == t, i18n::tr(label))
+                        .add_sized(
+                            [ui.available_width(), 34.0],
+                            egui::Button::new(i18n::tr("Hakkında")),
+                        )
                         .clicked()
                     {
-                        self.tab = t;
-                        match t {
-                            Tab::Overview => self.refresh_health(),
-                            Tab::Packages => {
-                                if self.packages.is_empty() {
-                                    self.refresh_packages();
-                                }
-                            }
-                            Tab::Startup => self.refresh_startup(),
-                            Tab::Performance => self.refresh_perf(),
-                            Tab::GameMode => self.refresh_game_status(),
-                            Tab::Games => {
-                                if self.game_list.is_empty() {
-                                    self.refresh_games();
-                                }
-                            }
-                            Tab::History => self.refresh_history(),
-                            Tab::Report => self.refresh_health(),
-                            Tab::Cleanup => {}
-                        }
-                    }
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Hızlı Ara (Ctrl+K)").clicked() {
-                        self.show_search = !self.show_search;
-                    }
-                    egui::ComboBox::from_id_source("lang")
-                        .selected_text(i18n::current())
-                        .show_ui(ui, |ui| {
-                            if ui
-                                .selectable_label(i18n::current() == "tr", "Türkçe")
-                                .clicked()
-                            {
-                                i18n::save("tr");
-                            }
-                            if ui
-                                .selectable_label(i18n::current() == "en", "English")
-                                .clicked()
-                            {
-                                i18n::save("en");
-                            }
-                        });
-                    ui.label(i18n::tr("Dil"));
-                });
-            });
-            ui.add_space(4.0);
-        });
-
-        egui::TopBottomPanel::bottom("bottom").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(&self.status_msg);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button(i18n::tr("Hakkında")).clicked() {
                         self.show_about = true;
                     }
-                    let s = &self.last_snapshot;
-                    ui.label(format!(
-                        "CPU {:.0}% | RAM {:.0}% | Disk {:.0}%",
-                        s.cpu_percent, s.mem_percent, s.disk_percent
-                    ));
+                    if theme::nav_button(ui, &format!("{}  (Ctrl+K)", i18n::tr("Hızlı Ara")), false)
+                        .clicked()
+                    {
+                        self.show_search = !self.show_search;
+                    }
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        theme::muted(ui, &format!("{}:", i18n::tr("Dil")));
+                        egui::ComboBox::from_id_source("lang")
+                            .selected_text(if i18n::current() == "tr" {
+                                "Türkçe"
+                            } else {
+                                "English"
+                            })
+                            .show_ui(ui, |ui| {
+                                if ui
+                                    .selectable_label(i18n::current() == "tr", "Türkçe")
+                                    .clicked()
+                                {
+                                    i18n::save("tr");
+                                }
+                                if ui
+                                    .selectable_label(i18n::current() == "en", "English")
+                                    .clicked()
+                                {
+                                    i18n::save("en");
+                                }
+                            });
+                    });
+                    ui.separator();
+                    theme::muted(ui, &i18n::tr("Ölç, kanıtla, geri al."));
                 });
             });
-        });
 
-        egui::CentralPanel::default().show(ctx, |ui| {
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| match self.tab {
-                    Tab::Overview => self.ui_overview(ui),
-                    Tab::Packages => self.ui_packages(ui),
-                    Tab::Cleanup => self.ui_cleanup(ui),
-                    Tab::Startup => self.ui_startup(ui),
-                    Tab::Performance => self.ui_performance(ui),
-                    Tab::GameMode => self.ui_gamemode(ui),
-                    Tab::Games => self.ui_games(ui),
-                    Tab::History => self.ui_history(ui),
-                    Tab::Report => self.ui_report(ui),
+        egui::TopBottomPanel::bottom("bottom")
+            .frame(
+                egui::Frame::none()
+                    .fill(theme::PANEL)
+                    .inner_margin(egui::Margin::symmetric(16.0, 8.0)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    if self.status_msg.is_empty() {
+                        theme::muted(ui, &i18n::tr("Hazır"));
+                    } else {
+                        ui.label(
+                            egui::RichText::new(&self.status_msg)
+                                .size(13.0)
+                                .color(theme::TEXT),
+                        );
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let s = &self.last_snapshot;
+                        theme::pill(
+                            ui,
+                            &format!("Disk {:.0}%", s.disk_percent),
+                            theme::INFO,
+                            theme::INPUT,
+                        );
+                        theme::pill(
+                            ui,
+                            &format!("RAM {:.0}%", s.mem_percent),
+                            theme::SUCCESS,
+                            theme::INPUT,
+                        );
+                        theme::pill(
+                            ui,
+                            &format!("CPU {:.0}%", s.cpu_percent),
+                            theme::WARNING,
+                            theme::INPUT,
+                        );
+                    });
                 });
-        });
+            });
+
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::none()
+                    .fill(theme::BG)
+                    .inner_margin(egui::Margin::symmetric(22.0, 16.0)),
+            )
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| match self.tab {
+                        Tab::Overview => self.ui_overview(ui),
+                        Tab::Packages => self.ui_packages(ui),
+                        Tab::Cleanup => self.ui_cleanup(ui),
+                        Tab::Startup => self.ui_startup(ui),
+                        Tab::Performance => self.ui_performance(ui),
+                        Tab::GameMode => self.ui_gamemode(ui),
+                        Tab::Games => self.ui_games(ui),
+                        Tab::History => self.ui_history(ui),
+                        Tab::Report => self.ui_report(ui),
+                    });
+            });
 
         if self.show_about {
             egui::Window::new(i18n::tr("Hakkında"))
@@ -946,6 +998,29 @@ impl eframe::App for App {
 }
 
 impl App {
+    fn activate_tab(&mut self, t: Tab) {
+        self.tab = t;
+        match t {
+            Tab::Overview => self.refresh_health(),
+            Tab::Packages => {
+                if self.packages.is_empty() {
+                    self.refresh_packages();
+                }
+            }
+            Tab::Startup => self.refresh_startup(),
+            Tab::Performance => self.refresh_perf(),
+            Tab::GameMode => self.refresh_game_status(),
+            Tab::Games => {
+                if self.game_list.is_empty() {
+                    self.refresh_games();
+                }
+            }
+            Tab::History => self.refresh_history(),
+            Tab::Report => self.refresh_health(),
+            Tab::Cleanup => {}
+        }
+    }
+
     fn scan_cleanup(&mut self) {
         for (i, t) in self.targets.iter().enumerate() {
             self.target_sizes[i] = t.size();
@@ -962,62 +1037,59 @@ impl App {
         theme::heading(ui, &i18n::tr("Sistem Durumu"));
         let s = self.last_snapshot.clone();
         ui.add_space(6.0);
+        let health_color = theme::score_color(self.health_score);
+        let health_sub = if self.health_score >= 80 {
+            i18n::tr("İyi durum")
+        } else if self.health_score >= 50 {
+            i18n::tr("Dikkat")
+        } else {
+            i18n::tr("Kritik")
+        };
         ui.horizontal_wrapped(|ui| {
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.vertical(|ui| {
-                    ui.label(i18n::tr("Sağlık skoru"));
-                    let color = if self.health_score >= 80 {
-                        egui::Color32::from_rgb(120, 220, 120)
-                    } else if self.health_score >= 50 {
-                        egui::Color32::from_rgb(255, 200, 90)
-                    } else {
-                        egui::Color32::from_rgb(255, 120, 120)
-                    };
-                    ui.label(
-                        egui::RichText::new(format!("{}/100", self.health_score))
-                            .size(30.0)
-                            .strong()
-                            .color(color),
-                    );
-                });
-            });
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.vertical(|ui| {
-                    ui.label("CPU");
-                    ui.label(egui::RichText::new(format!("{:.0}%", s.cpu_percent)).size(20.0));
-                    ui.label(format!("{:.0} MHz / {:.0}°C", s.cpu_freq_mhz, s.cpu_temp_c));
-                });
-            });
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.vertical(|ui| {
-                    ui.label("RAM");
-                    ui.label(format!(
-                        "{:.0}%  ({}/{})",
-                        s.mem_percent,
-                        cleaner::human_size(s.mem_used),
-                        cleaner::human_size(s.mem_total)
-                    ));
-                    ui.label(format!("Swap: {:.0}%", s.swap_percent));
-                });
-            });
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.vertical(|ui| {
-                    ui.label("Disk /");
-                    ui.label(format!(
-                        "{:.0}%  ({}/{})",
-                        s.disk_percent,
-                        cleaner::human_size(s.disk_used),
-                        cleaner::human_size(s.disk_total)
-                    ));
-                });
-            });
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.vertical(|ui| {
-                    ui.label(i18n::tr("Süreçler"));
-                    ui.label(format!("{}", s.process_count));
-                    ui.label(format!("Yük: {:.2}", s.load_avg.0));
-                });
-            });
+            theme::stat_card(
+                ui,
+                &i18n::tr("Sağlık skoru"),
+                &format!("{}/100", self.health_score),
+                &health_sub,
+                health_color,
+            );
+            theme::stat_card(
+                ui,
+                "CPU",
+                &format!("{:.0}%", s.cpu_percent),
+                &format!("{:.0} MHz · {:.0}°C", s.cpu_freq_mhz, s.cpu_temp_c),
+                theme::INFO,
+            );
+            theme::stat_card(
+                ui,
+                "RAM",
+                &format!("{:.0}%", s.mem_percent),
+                &format!(
+                    "{} / {} · Swap {:.0}%",
+                    cleaner::human_size(s.mem_used),
+                    cleaner::human_size(s.mem_total),
+                    s.swap_percent
+                ),
+                theme::SUCCESS,
+            );
+            theme::stat_card(
+                ui,
+                "Disk /",
+                &format!("{:.0}%", s.disk_percent),
+                &format!(
+                    "{} / {}",
+                    cleaner::human_size(s.disk_used),
+                    cleaner::human_size(s.disk_total)
+                ),
+                theme::WARNING,
+            );
+            theme::stat_card(
+                ui,
+                &i18n::tr("Süreçler"),
+                &format!("{}", s.process_count),
+                &format!("Yük: {:.2}", s.load_avg.0),
+                theme::TEXT,
+            );
         });
         ui.add_space(8.0);
         ui.horizontal(|ui| {
@@ -1039,7 +1111,7 @@ impl App {
 
         ui.add_space(10.0);
         ui.columns(2, |cols| {
-            cols[0].group(|ui| {
+            theme::card(&mut cols[0], |ui| {
                 theme::subheading(ui, &i18n::tr("Öneriler"));
                 if self.recs_overview.is_empty() {
                     theme::ok(ui, &i18n::tr("✓ Öneri yok — sistem optimize görünüyor."));
@@ -1058,9 +1130,9 @@ impl App {
                     ui.add_space(4.0);
                     for r in self.recs_overview.iter().take(6) {
                         let (icon, color) = match r.severity.as_str() {
-                            "critical" => ("✗", egui::Color32::from_rgb(255, 120, 120)),
-                            "warn" => ("!", egui::Color32::from_rgb(255, 200, 90)),
-                            _ => ("i", egui::Color32::from_rgb(160, 200, 255)),
+                            "critical" => ("✗", theme::DANGER),
+                            "warn" => ("!", theme::WARNING),
+                            _ => ("i", theme::INFO),
                         };
                         ui.colored_label(color, format!("[{}] {}", icon, r.title));
                     }
@@ -1069,7 +1141,7 @@ impl App {
                     }
                 }
             });
-            cols[1].group(|ui| {
+            theme::card(&mut cols[1], |ui| {
                 theme::subheading(ui, &i18n::tr("Son işlemler"));
                 let entries = history::entries(8);
                 if entries.is_empty() {
@@ -1134,7 +1206,7 @@ impl App {
         });
         ui.label(&self.pkg_status);
         if !self.pkg_dep_info.is_empty() {
-            ui.group(|ui| {
+            theme::card(ui, |ui| {
                 ui.label(&self.pkg_dep_info);
             });
         }
@@ -1456,7 +1528,7 @@ impl App {
             ui.text_edit_singleline(&mut self.proc_filter);
         });
         let s = self.perf.clone();
-        ui.group(|ui| {
+        theme::card(ui, |ui| {
             ui.label(format!(
                 "CPU: {:.0}%  {:.0} MHz  {:.1}°C",
                 s.cpu_percent, s.cpu_freq_mhz, s.cpu_temp_c
@@ -1566,6 +1638,7 @@ impl App {
                 (GameSubTab::GpuDesktop, "GPU & Masaüstü"),
                 (GameSubTab::ToolsServices, "Araçlar & Servisler"),
                 (GameSubTab::ProfilesSnapshots, "Profiller & Snapshot"),
+                (GameSubTab::Discovery, "Sistem Analizi"),
             ];
             for (t, label) in subs {
                 if ui
@@ -1648,11 +1721,11 @@ impl App {
                 } else {
                     for r in self.recs.clone() {
                         let color = match r.severity.as_str() {
-                            "critical" => egui::Color32::from_rgb(255, 120, 120),
-                            "warn" => egui::Color32::from_rgb(255, 200, 90),
-                            _ => egui::Color32::from_rgb(160, 200, 255),
+                            "critical" => theme::DANGER,
+                            "warn" => theme::WARNING,
+                            _ => theme::INFO,
                         };
-                        ui.group(|ui| {
+                        theme::card(ui, |ui| {
                             ui.colored_label(
                                 color,
                                 format!("[{}] {}", r.severity.to_uppercase(), r.title),
@@ -1666,7 +1739,7 @@ impl App {
             }
             GameSubTab::CpuPower => {
                 if let Some(st) = self.game_status.clone() {
-                    ui.group(|ui| {
+                    theme::card(ui, |ui| {
                         theme::subheading(ui, &i18n::tr("CPU & Güç"));
                         ui.label(format!("{}: {}", i18n::tr("CPU sürücüsü"), st.cpu_driver));
                         ui.label(format!("{}: {}", i18n::tr("Governor"), st.cpu_governor));
@@ -1713,7 +1786,7 @@ impl App {
             }
             GameSubTab::MemoryNetwork => {
                 if let Some(st) = self.game_status.clone() {
-                    ui.group(|ui| {
+                    theme::card(ui, |ui| {
                         theme::subheading(ui, &i18n::tr("Bellek & Ağ"));
                         ui.label(format!("Swappiness: {}", st.swappiness));
                         ui.label(format!("vm.max_map_count: {}", st.vm_max_map_count));
@@ -1771,7 +1844,7 @@ impl App {
             }
             GameSubTab::GpuDesktop => {
                 if let Some(st) = self.game_status.clone() {
-                    ui.group(|ui| {
+                    theme::card(ui, |ui| {
                         theme::subheading(ui, &i18n::tr("GPU & Masaüstü"));
                         ui.label(format!("GPU: {} {}", st.gpu_vendor, st.gpu_name));
                         ui.label(format!("AMD GPU level: {}", st.amd_gpu_level));
@@ -1825,7 +1898,7 @@ impl App {
             }
             GameSubTab::ToolsServices => {
                 if let Some(st) = self.game_status.clone() {
-                    ui.group(|ui| {
+                    theme::card(ui, |ui| {
                         theme::subheading(ui, &i18n::tr("Araçlar & Servisler"));
                         ui.label(format!(
                             "gamemode: {} | gamescope: {} | mangohud: {}",
@@ -1923,7 +1996,408 @@ impl App {
                 });
             }
             GameSubTab::ProfilesSnapshots => self.ui_profiles_snapshots(ui),
+            GameSubTab::Discovery => self.ui_discovery(ui),
         }
+    }
+
+    fn ui_discovery(&mut self, ui: &mut egui::Ui) {
+        if self.discovery_report.is_none() {
+            self.discovery_report = Some(oyunmodu::discover::DiscoveryReport::collect());
+        }
+        ui.horizontal(|ui| {
+            if ui.button(i18n::tr("Yenile")).clicked() {
+                self.discovery_report = Some(oyunmodu::discover::DiscoveryReport::collect());
+                self.status_msg = i18n::tr("Keşif raporu yenilendi");
+            }
+            theme::muted(
+                ui,
+                &i18n::tr("0. aşama keşif — salt okunur, hiçbir ayar değiştirilmez."),
+            );
+        });
+        let Some(report) = self.discovery_report.clone() else {
+            return;
+        };
+
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            let smt = if report.topology.smt_enabled {
+                (i18n::tr("SMT: açık"), theme::INFO)
+            } else {
+                (i18n::tr("SMT: kapalı"), theme::MUTED)
+            };
+            theme::pill(ui, &smt.0, smt.1, theme::INPUT);
+            theme::pill(
+                ui,
+                &format!(
+                    "cgroup v2: {}",
+                    if report.cgroup.v2 {
+                        i18n::tr("var")
+                    } else {
+                        i18n::tr("yok")
+                    }
+                ),
+                if report.cgroup.v2 {
+                    theme::SUCCESS
+                } else {
+                    theme::DANGER
+                },
+                theme::INPUT,
+            );
+            let cpuset = report.cgroup.controllers.iter().any(|c| c == "cpuset");
+            theme::pill(
+                ui,
+                &format!(
+                    "cpuset: {}",
+                    if cpuset {
+                        i18n::tr("var")
+                    } else {
+                        i18n::tr("yok")
+                    }
+                ),
+                if cpuset {
+                    theme::SUCCESS
+                } else {
+                    theme::WARNING
+                },
+                theme::INPUT,
+            );
+            if report.sched_ext.supported {
+                theme::pill(
+                    ui,
+                    &format!(
+                        "sched_ext: {}",
+                        report.sched_ext.state.as_deref().unwrap_or("?")
+                    ),
+                    theme::INFO,
+                    theme::INPUT,
+                );
+            } else {
+                theme::pill(ui, &i18n::tr("sched_ext: yok"), theme::MUTED, theme::INPUT);
+            }
+            let gm_color = if report.gamemode.installed {
+                theme::SUCCESS
+            } else {
+                theme::WARNING
+            };
+            theme::pill(
+                ui,
+                &format!(
+                    "GameMode: {}",
+                    if report.gamemode.installed {
+                        i18n::tr("var")
+                    } else {
+                        i18n::tr("yok")
+                    }
+                ),
+                gm_color,
+                theme::INPUT,
+            );
+            theme::pill(
+                ui,
+                &format!(
+                    "MangoHud: {}",
+                    if report.gamemode.mangohud {
+                        i18n::tr("var")
+                    } else {
+                        i18n::tr("yok")
+                    }
+                ),
+                if report.gamemode.mangohud {
+                    theme::SUCCESS
+                } else {
+                    theme::WARNING
+                },
+                theme::INPUT,
+            );
+            if report.irqbalance.installed {
+                theme::pill(
+                    ui,
+                    &format!(
+                        "irqbalance: {}",
+                        report.irqbalance.service.as_deref().unwrap_or("?")
+                    ),
+                    if report.irqbalance.running {
+                        theme::WARNING
+                    } else {
+                        theme::INFO
+                    },
+                    theme::INPUT,
+                );
+            } else {
+                theme::pill(ui, &i18n::tr("irqbalance: yok"), theme::MUTED, theme::INPUT);
+            }
+        });
+        ui.add_space(8.0);
+
+        ui.columns(2, |cols| {
+            cols[0].vertical(|ui| {
+                theme::card(ui, |ui| {
+                    theme::subheading(ui, &i18n::tr("Sistem & Topoloji"));
+                    ui.label(
+                        egui::RichText::new(&report.system.cpu_model)
+                            .strong()
+                            .color(theme::TEXT),
+                    );
+                    theme::muted(
+                        ui,
+                        &format!(
+                            "{} · {} {} · {}",
+                            report.system.distro,
+                            i18n::tr("çekirdek"),
+                            report.system.kernel,
+                            report.system.hostname
+                        ),
+                    );
+                    let t = &report.topology;
+                    ui.label(format!(
+                        "{}: {} / {} · {} {}",
+                        i18n::tr("Mantıksal / fiziksel çekirdek"),
+                        t.logical_cpus,
+                        t.physical_cores,
+                        t.packages,
+                        i18n::tr("paket")
+                    ));
+                    ui.label(format!(
+                        "SMT: {} · {}: {} · X3D: {}",
+                        if t.smt_enabled {
+                            i18n::tr("açık")
+                        } else {
+                            i18n::tr("kapalı")
+                        },
+                        i18n::tr("Hibrit P/E"),
+                        if t.hybrid {
+                            i18n::tr("evet")
+                        } else {
+                            i18n::tr("hayır")
+                        },
+                        if t.x3d.supported {
+                            t.x3d.mode.clone().unwrap_or_else(|| i18n::tr("destekli"))
+                        } else {
+                            i18n::tr("yok")
+                        }
+                    ));
+                    if t.hybrid {
+                        ui.label(format!(
+                            "P: {} · E: {}",
+                            oyunmodu::topology::format_cpu_list(&t.performance_cpus),
+                            oyunmodu::topology::format_cpu_list(&t.efficiency_cpus)
+                        ));
+                    } else if !t.online_cpus.is_empty() {
+                        ui.label(format!(
+                            "{}: {}",
+                            i18n::tr("Çekirdekler"),
+                            oyunmodu::topology::format_cpu_list(&t.online_cpus)
+                        ));
+                    }
+                    for cache in &t.l3_caches {
+                        theme::muted(
+                            ui,
+                            &format!(
+                                "L3: {} (CPU {})",
+                                cache.size,
+                                oyunmodu::topology::format_cpu_list(&cache.shared_cpus)
+                            ),
+                        );
+                    }
+                    if let Some(kb) = report.system.memory_total_kb {
+                        ui.label(format!(
+                            "{}: {:.1} GiB",
+                            i18n::tr("Bellek"),
+                            kb as f64 / 1024.0 / 1024.0
+                        ));
+                    }
+                });
+                ui.add_space(10.0);
+                theme::card(ui, |ui| {
+                    theme::subheading(ui, &i18n::tr("Çekirdek & Zamanlayıcı"));
+                    ui.label(format!(
+                        "cgroup v2: {}{}",
+                        if report.cgroup.v2 {
+                            i18n::tr("evet")
+                        } else {
+                            i18n::tr("hayır")
+                        },
+                        if report.cgroup.controllers.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" ({})", report.cgroup.controllers.join(" "))
+                        }
+                    ));
+                    if report.sched_ext.supported {
+                        ui.label(format!(
+                            "sched_ext: {} · {}: {} · {}: {}",
+                            i18n::tr("destekleniyor"),
+                            i18n::tr("durum"),
+                            report.sched_ext.state.as_deref().unwrap_or("?"),
+                            i18n::tr("çalışan"),
+                            report.sched_ext.running_ops.as_deref().unwrap_or("-")
+                        ));
+                        if !report.sched_ext.tools.is_empty() {
+                            theme::muted(
+                                ui,
+                                &format!("scx: {}", report.sched_ext.tools.join(", ")),
+                            );
+                        }
+                    } else {
+                        theme::warn(ui, &i18n::tr("sched_ext desteklenmiyor"));
+                    }
+                    ui.label(format!(
+                        "irqbalance: {} · {}: {} · {}: {}",
+                        if report.irqbalance.installed {
+                            i18n::tr("kurulu")
+                        } else {
+                            i18n::tr("kurulu değil")
+                        },
+                        i18n::tr("servis"),
+                        report.irqbalance.service.as_deref().unwrap_or("-"),
+                        i18n::tr("çalışıyor"),
+                        if report.irqbalance.running {
+                            i18n::tr("evet")
+                        } else {
+                            i18n::tr("hayır")
+                        }
+                    ));
+                    ui.label(format!(
+                        "GameMode: {} · {}: {} · {}: {}",
+                        if report.gamemode.installed {
+                            i18n::tr("kurulu")
+                        } else {
+                            i18n::tr("kurulu değil")
+                        },
+                        i18n::tr("servis"),
+                        report.gamemode.service.as_deref().unwrap_or("-"),
+                        i18n::tr("çalışıyor"),
+                        if report.gamemode.running {
+                            i18n::tr("evet")
+                        } else {
+                            i18n::tr("hayır")
+                        }
+                    ));
+                    if !report.system.steam_dirs.is_empty() {
+                        theme::muted(
+                            ui,
+                            &format!("Steam: {}", report.system.steam_dirs.join(", ")),
+                        );
+                    }
+                });
+                ui.add_space(10.0);
+                theme::card(ui, |ui| {
+                    theme::subheading(ui, &i18n::tr("Araçlar"));
+                    ui.horizontal_wrapped(|ui| {
+                        for (name, path) in &report.tools {
+                            let installed = path.is_some();
+                            theme::pill(
+                                ui,
+                                &format!("{} {}", if installed { "●" } else { "○" }, name),
+                                if installed {
+                                    theme::SUCCESS
+                                } else {
+                                    theme::MUTED
+                                },
+                                theme::INPUT,
+                            );
+                        }
+                    });
+                    ui.add_space(4.0);
+                    theme::muted(ui, &i18n::tr("Komut satırı: oyunmodu kesif [--json]"));
+                });
+            });
+            cols[1].vertical(|ui| {
+                theme::card(ui, |ui| {
+                    theme::subheading(ui, &i18n::tr("GPU & Kesmeler"));
+                    if report.gpus.is_empty() {
+                        theme::warn(ui, &i18n::tr("PCI GPU bulunamadı."));
+                    }
+                    for g in &report.gpus {
+                        ui.label(
+                            egui::RichText::new(format!("{} · {}", g.address, g.vendor_label()))
+                                .strong()
+                                .color(theme::TEXT),
+                        );
+                        theme::muted(
+                            ui,
+                            &format!(
+                                "[{}:{}] · {}: {} · IRQ {}",
+                                g.vendor_id,
+                                g.device_id,
+                                i18n::tr("sürücü"),
+                                g.driver.as_deref().unwrap_or("-"),
+                                g.irq
+                                    .map(|n| n.to_string())
+                                    .unwrap_or_else(|| "-".to_string())
+                            ),
+                        );
+                    }
+                    if !report.irqs.categories.is_empty() {
+                        ui.add_space(6.0);
+                        egui::Grid::new("discovery_irq_categories")
+                            .num_columns(3)
+                            .striped(true)
+                            .spacing([16.0, 4.0])
+                            .show(ui, |ui| {
+                                ui.label(egui::RichText::new(i18n::tr("Kesme türü")).strong());
+                                ui.label(egui::RichText::new(i18n::tr("Hat")).strong());
+                                ui.label(egui::RichText::new(i18n::tr("Kesme")).strong());
+                                ui.end_row();
+                                for cat in &report.irqs.categories {
+                                    ui.label(cat.kind.label());
+                                    ui.label(cat.lines.to_string());
+                                    ui.label(cat.total.to_string());
+                                    ui.end_row();
+                                }
+                            });
+                    }
+                    if !report.irqs.notable.is_empty() {
+                        ui.add_space(6.0);
+                        ui.label(egui::RichText::new(i18n::tr("Öne çıkan hatlar")).strong());
+                        for l in report.irqs.notable.iter().take(8) {
+                            let kinds: Vec<&str> = l.kinds.iter().map(|k| k.label()).collect();
+                            let irq_txt = l
+                                .irq
+                                .map(|n| n.to_string())
+                                .unwrap_or_else(|| l.name.clone());
+                            theme::muted(
+                                ui,
+                                &format!(
+                                    "IRQ {} [{}] {} — {}",
+                                    irq_txt,
+                                    kinds.join("+"),
+                                    l.total,
+                                    l.labels
+                                ),
+                            );
+                        }
+                    }
+                });
+                ui.add_space(10.0);
+                theme::card(ui, |ui| {
+                    theme::subheading(ui, &i18n::tr("Ölçüm Planı (CPU vs GPU)"));
+                    for (i, step) in report.bottleneck_guide.iter().enumerate() {
+                        ui.label(format!("{}. {}", i + 1, step));
+                    }
+                });
+                ui.add_space(10.0);
+                theme::card(ui, |ui| {
+                    theme::subheading(ui, &i18n::tr("Bulgular"));
+                    for n in &report.notes {
+                        let lower = n.to_lowercase();
+                        let color = if lower.contains("sanal gpu")
+                            || lower.contains("paylaşılıyor")
+                            || lower.contains("kurulu değil")
+                            || lower.contains("desteklenmiyor")
+                            || lower.contains("yok;")
+                        {
+                            theme::WARNING
+                        } else if lower.contains("uygun") || lower.contains("mevcut") {
+                            theme::SUCCESS
+                        } else {
+                            theme::TEXT
+                        };
+                        ui.colored_label(color, format!("• {}", n));
+                    }
+                });
+            });
+        });
     }
 
     fn ui_profiles_snapshots(&mut self, ui: &mut egui::Ui) {
@@ -2016,7 +2490,7 @@ impl App {
         });
 
         if let Some(op) = snapshot::get_last_operation() {
-            ui.group(|ui| {
+            theme::card(ui, |ui| {
                 let ts = chrono::DateTime::<chrono::Local>::from(
                     std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(op.ts.max(0.0)),
                 );
@@ -2245,7 +2719,7 @@ impl App {
                         egui::RichText::new(&game.name)
                             .size(18.0)
                             .strong()
-                            .color(egui::Color32::from_rgb(120, 200, 255)),
+                            .color(theme::ACCENT),
                     );
                     ui.label(format!(
                         "AppID {} • {}",
@@ -2272,7 +2746,7 @@ impl App {
                 }
 
                 ui.add_space(8.0);
-                ui.group(|ui| {
+                theme::card(ui, |ui| {
                     theme::subheading(ui, "Başlatma Seçeneği Oluşturucu");
                     ui.horizontal_wrapped(|ui| {
                         for w in [
@@ -2418,7 +2892,7 @@ impl App {
                 });
 
                 ui.add_space(8.0);
-                ui.group(|ui| {
+                theme::card(ui, |ui| {
                     theme::subheading(ui, "Tweak'ler");
                     let st_opt = self.game_status.clone();
                     let tweaks = games::tweaks_for_game(game, st_opt.as_ref());
@@ -2434,12 +2908,10 @@ impl App {
                         let state = st_opt.as_ref().map(|st| tw.state(st)).unwrap_or("?");
                         ui.horizontal_wrapped(|ui| {
                             let (color, mark) = match state {
-                                games::STATE_OK => (egui::Color32::from_rgb(120, 220, 120), "✓"),
-                                games::STATE_NEEDED => (egui::Color32::from_rgb(255, 200, 90), "!"),
-                                games::STATE_MANUAL => {
-                                    (egui::Color32::from_rgb(160, 200, 255), "i")
-                                }
-                                _ => (egui::Color32::from_rgb(140, 150, 160), "-"),
+                                games::STATE_OK => (theme::SUCCESS, "✓"),
+                                games::STATE_NEEDED => (theme::WARNING, "!"),
+                                games::STATE_MANUAL => (theme::INFO, "i"),
+                                _ => (theme::MUTED, "-"),
                             };
                             ui.colored_label(color, format!("[{}] {} ({})", mark, tw.title, state));
                             theme::muted(ui, tw.description);
@@ -2454,7 +2926,7 @@ impl App {
                 });
 
                 ui.add_space(8.0);
-                ui.group(|ui| {
+                theme::card(ui, |ui| {
                     theme::subheading(ui, "Grafik Ayarları");
                     egui::Grid::new(format!("graphics_{}", game.id))
                         .striped(true)
@@ -2482,7 +2954,7 @@ impl App {
 
                 if !game.tips.is_empty() {
                     ui.add_space(6.0);
-                    ui.group(|ui| {
+                    theme::card(ui, |ui| {
                         theme::subheading(ui, "İpuçları");
                         for t in &game.tips {
                             ui.label(format!("• {}", t));
@@ -2491,7 +2963,7 @@ impl App {
                 }
                 if !game.known_issues.is_empty() {
                     ui.add_space(6.0);
-                    ui.group(|ui| {
+                    theme::card(ui, |ui| {
                         theme::subheading(ui, "Bilinen Sorunlar");
                         for t in &game.known_issues {
                             theme::warn(ui, &format!("! {}", t));
@@ -2500,7 +2972,7 @@ impl App {
                 }
                 if !game.proton_notes.is_empty() {
                     ui.add_space(6.0);
-                    ui.group(|ui| {
+                    theme::card(ui, |ui| {
                         theme::subheading(ui, "Proton Notları");
                         ui.label(&game.proton_notes);
                     });
@@ -2517,7 +2989,7 @@ impl App {
                 }
 
                 ui.add_space(10.0);
-                ui.group(|ui| {
+                theme::card(ui, |ui| {
                     theme::subheading(ui, "Shader Cache");
                     let vendor = self
                         .game_status
@@ -2676,7 +3148,7 @@ impl App {
                 egui::Sense::hover(),
             );
             let painter = ui.painter();
-            painter.rect_filled(rect, 2.0, egui::Color32::from_rgb(16, 18, 24));
+            painter.rect_filled(rect, 2.0, theme::EXTREME);
             let n = samples.len().max(1) as f32;
             let w = rect.width() / n;
             for (i, s) in samples.iter().enumerate() {
@@ -2688,11 +3160,11 @@ impl App {
                     egui::pos2(x + w - 1.0, rect.bottom()),
                 );
                 let color = if s.score >= 80 {
-                    egui::Color32::from_rgb(120, 220, 120)
+                    theme::SUCCESS
                 } else if s.score >= 50 {
-                    egui::Color32::from_rgb(255, 200, 90)
+                    theme::WARNING
                 } else {
-                    egui::Color32::from_rgb(255, 120, 120)
+                    theme::DANGER
                 };
                 painter.rect_filled(bar, 1.0, color);
             }
@@ -2773,7 +3245,7 @@ impl App {
                 });
         }
         if let Some(st) = &self.fps_before {
-            ui.group(|ui| {
+            theme::card(ui, |ui| {
                 ui.label(format!("Önce: {}", st.source));
                 ui.label(fpslog::format_stats(st));
                 if !st.has_data() {
@@ -2782,7 +3254,7 @@ impl App {
             });
         }
         if let Some(st) = &self.fps_after {
-            ui.group(|ui| {
+            theme::card(ui, |ui| {
                 ui.label(format!("Sonra: {}", st.source));
                 ui.label(fpslog::format_stats(st));
                 if let Some(g) = st.gpu_load {
@@ -2794,7 +3266,7 @@ impl App {
             });
         }
         if !self.fps_comparison_text.is_empty() {
-            ui.group(|ui| {
+            theme::card(ui, |ui| {
                 let mut text = self.fps_comparison_text.clone();
                 ui.add(
                     egui::TextEdit::multiline(&mut text)
@@ -2829,7 +3301,7 @@ impl App {
             });
         }
         if let Some(info) = &self.update_cached {
-            ui.group(|ui| {
+            theme::card(ui, |ui| {
                 ui.label(
                     egui::RichText::new(format!("Yeni sürüm: {} ({})", info.version, info.tag))
                         .strong(),

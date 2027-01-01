@@ -25,9 +25,13 @@ echo "[check] 5/5 CLI duman testi"
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
 cargo build --quiet
 BIN="$ROOT_DIR/target/debug/abrek-optimizer"
+OYUNMODU="$ROOT_DIR/target/debug/oyunmodu"
 "$BIN" --version | grep -Fq "$VERSION"
 "$BIN" --help | grep -Fq -- "--game"
 "$BIN" --doctor --json >/dev/null || true
+"$OYUNMODU" --version | grep -Fq "$VERSION"
+"$OYUNMODU" --help | grep -Fq -- "kesif"
+"$OYUNMODU" kesif --json | grep -Fq '"stage": 0'
 [ -x "$ROOT_DIR/assets/privhelper.py" ] || {
     echo "[check] HATA: assets/privhelper.py çalıştırılabilir değil" >&2
     exit 1

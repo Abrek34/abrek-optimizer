@@ -77,6 +77,53 @@ fn doctor_json_is_machine_readable_and_exit_code_matches_health() {
     assert_eq!(text.status.code(), Some(expected_code));
 }
 
+fn oyunmodu_bin() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_oyunmodu"))
+}
+
+#[test]
+fn oyunmodu_help_lists_discovery_command() {
+    let out = oyunmodu_bin().arg("--help").output().unwrap();
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("kesif"), "{stdout}");
+    assert!(stdout.contains("0. aşama"), "{stdout}");
+}
+
+#[test]
+fn oyunmodu_kesif_json_is_valid_and_readonly() {
+    let out = oyunmodu_bin().args(["kesif", "--json"]).output().unwrap();
+    assert!(out.status.success(), "{:?}", out.status);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let v: serde_json::Value = serde_json::from_str(&stdout).expect("geçerli JSON beklenir");
+    assert_eq!(v["stage"], 0);
+    assert_eq!(v["readonly"], true);
+    assert_eq!(v["version"], env!("CARGO_PKG_VERSION"));
+    assert!(v["system"]["kernel"].is_string());
+    assert!(v["topology"]["logical_cpus"].as_u64().unwrap() >= 1);
+    assert!(v["topology"]["online_cpus"].is_array());
+    assert!(v["cgroup"].is_object());
+    assert!(v["sched_ext"].is_object());
+    assert!(v["irqs"]["notable"].is_array());
+    assert!(v["notes"].is_array());
+    assert!(v["bottleneck_guide"].as_array().unwrap().len() >= 5);
+}
+
+#[test]
+fn oyunmodu_kesif_text_report() {
+    let out = oyunmodu_bin().arg("kesif").output().unwrap();
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    for needle in [
+        "Keşif Raporu",
+        "Topoloji",
+        "CPU mu GPU mu? Ölçüm planı:",
+        "salt okunur",
+    ] {
+        assert!(stdout.contains(needle), "{needle} yok:\n{stdout}");
+    }
+}
+
 #[test]
 fn game_wrapper_validates_arguments() {
     let out = bin().arg("--game").output().unwrap();
