@@ -928,6 +928,55 @@ fn en_map() -> &'static HashMap<String, String> {
         m.insert("oturum".to_string(), "session".to_string());
         m.insert("Geri alma".to_string(), "Rollback".to_string());
 
+        // Ana pencere durum/etiket çevirileri
+        m.insert(
+            "Bir oyun seçin.".to_string(),
+            "Select a game.".to_string(),
+        );
+        m.insert(
+            "En çok bellek kullanan süreçler".to_string(),
+            "Top memory-using processes".to_string(),
+        );
+        m.insert(
+            "Geri yüklenecek kategoriler:".to_string(),
+            "Categories to restore:".to_string(),
+        );
+        m.insert(
+            "Güncellemeler".to_string(),
+            "Updates".to_string(),
+        );
+        m.insert(
+            "PCI GPU bulunamadı.".to_string(),
+            "No PCI GPU found.".to_string(),
+        );
+        m.insert(
+            "SMT: açık".to_string(),
+            "SMT: on".to_string(),
+        );
+        m.insert(
+            "SMT: kapalı".to_string(),
+            "SMT: off".to_string(),
+        );
+        m.insert(
+            "Snapshot yok.".to_string(),
+            "No snapshot.".to_string(),
+        );
+        m.insert(
+            "Tarama tamamlandı".to_string(),
+            "Scan completed".to_string(),
+        );
+        m.insert(
+            "destekli".to_string(),
+            "supported".to_string(),
+        );
+        m.insert(
+            "irqbalance: yok".to_string(),
+            "irqbalance: none".to_string(),
+        );
+        m.insert(
+            "sched_ext: yok".to_string(),
+            "sched_ext: none".to_string(),
+        );
         // Dosya seçici ve arka plan/komut sarmalama güncellemeleri
         m.insert(
             "Arka plan işlemi durduruluyor; geri alma tamamlanınca pencereyi kapatabilirsiniz.".to_string(),
