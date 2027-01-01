@@ -73,6 +73,96 @@ pub fn parse_cpu_list(text: &str) -> Vec<u32> {
     out
 }
 
+/// Katı CPU listesi ayrıştırma: `0-3,8` biçimini doğrular, bozuk/boş parçada hata verir.
+///
+/// Kullanıcı girdisi ve privhelper doğrulaması için [`parse_cpu_list`]'tan farklı olarak
+/// sessizce atlamaz. Aralıklar en fazla 4096 CPU, toplam liste en fazla 8192 CPU olabilir.
+pub fn parse_cpu_list_strict(text: &str) -> Result<Vec<u32>, String> {
+    const MAX_LEN: usize = 128;
+    const MAX_CPU_ID: u32 = 65_535;
+    const MAX_RANGE: u32 = 4096;
+    const MAX_TOTAL: usize = 8192;
+
+    // `assets/privhelper.py` içindeki `_parse_cpu_list` ile aynı kurallar:
+    // boşluk kabul edilmez, aralıklar artan olmalı, değerler sınırlıdır.
+    if text.is_empty() {
+        return Err("CPU listesi boş.".into());
+    }
+    if text.len() > MAX_LEN {
+        return Err("CPU listesi çok uzun (en fazla 128 karakter).".into());
+    }
+    if text
+        .chars()
+        .any(|c| c.is_ascii_whitespace() || c.is_control())
+    {
+        return Err("CPU listesi boşluk veya kontrol karakteri içeremez.".into());
+    }
+    fn num(raw: &str) -> Result<u32, String> {
+        if raw.is_empty() || !raw.chars().all(|c| c.is_ascii_digit()) {
+            return Err(format!("Geçersiz CPU numarası: '{raw}'."));
+        }
+        let n = raw
+            .parse::<u32>()
+            .map_err(|_| format!("Geçersiz CPU numarası: '{raw}'."))?;
+        if n > MAX_CPU_ID {
+            return Err(format!("CPU numarası çok büyük: {n}"));
+        }
+        Ok(n)
+    }
+    let mut out: BTreeSet<u32> = BTreeSet::new();
+    for part in text.split(',') {
+        if part.is_empty() {
+            return Err(format!("CPU listesinde boş parça: '{text}'."));
+        }
+        if let Some((a, b)) = part.split_once('-') {
+            let start = num(a)?;
+            let end = num(b)?;
+            if start > end {
+                return Err(format!("CPU aralığı ters: '{part}'."));
+            }
+            if end - start > MAX_RANGE {
+                return Err(format!("CPU aralığı çok geniş: '{part}'."));
+            }
+            out.extend(start..=end);
+        } else {
+            out.insert(num(part)?);
+        }
+        if out.len() > MAX_TOTAL {
+            return Err("CPU listesi çok fazla CPU içeriyor.".into());
+        }
+    }
+    if out.is_empty() {
+        return Err("CPU listesi boş.".into());
+    }
+    Ok(out.into_iter().collect())
+}
+
+/// Verilen CPU kümesini sıralar/tekilleştirir ve tümünün çevrimiçi olduğunu doğrular.
+pub fn normalize_online_cpus(cpus: &[u32], online: &[u32]) -> Result<Vec<u32>, String> {
+    if cpus.is_empty() {
+        return Err("CPU listesi boş.".into());
+    }
+    if online.is_empty() {
+        return Err("Çevrimiçi CPU bilgisi okunamadı (/sys).".into());
+    }
+    let mut sorted = cpus.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let missing: Vec<u32> = sorted
+        .iter()
+        .copied()
+        .filter(|c| !online.contains(c))
+        .collect();
+    if !missing.is_empty() {
+        return Err(format!(
+            "Çevrimdışı veya bilinmeyen CPU(lar): {} (çevrimiçi: {})",
+            format_cpu_list(&missing),
+            format_cpu_list(online)
+        ));
+    }
+    Ok(sorted)
+}
+
 /// CPU kimliklerini "0-1,4-5" gibi aralıklı metne çevirir.
 pub fn format_cpu_list(cpus: &[u32]) -> String {
     if cpus.is_empty() {
@@ -341,6 +431,30 @@ mod tests {
         assert_eq!(format_cpu_list(&[0, 1, 2, 3, 8, 9]), "0-3,8-9");
         assert_eq!(format_cpu_list(&[5]), "5");
         assert_eq!(format_cpu_list(&[]), "-");
+    }
+
+    #[test]
+    fn strict_cpu_list_rejects_malformed_input() {
+        assert_eq!(parse_cpu_list_strict("0-3,8").unwrap(), vec![0, 1, 2, 3, 8]);
+        assert_eq!(parse_cpu_list_strict("8,8,4").unwrap(), vec![4, 8]);
+        // Yinelenen aralıklar benzersiz küme olarak sayılır (privhelper ile aynı).
+        assert_eq!(parse_cpu_list_strict("0-4095,0-4095").unwrap().len(), 4096);
+        assert_eq!(parse_cpu_list_strict("0-4095").unwrap().len(), 4096);
+        assert_eq!(parse_cpu_list_strict("65535").unwrap(), vec![65535]);
+        for bad in [
+            "", " ", " 8", "8 ", "0-3, 8", "0, 1", "0\t1", "0\n", "1,,2", "3-1", "a", "1-2-3",
+            "1-", "-2", "+1", "1;2", "0-3,", ",0",
+        ] {
+            assert!(parse_cpu_list_strict(bad).is_err(), "'{bad}' kabul edildi");
+        }
+        // Sınırlar: aralık genişliği, toplam CPU sayısı, en büyük kimlik ve uzunluk.
+        assert!(parse_cpu_list_strict("0-4097").is_err());
+        assert!(parse_cpu_list_strict("0-99999").is_err());
+        assert!(parse_cpu_list_strict("65536").is_err());
+        assert!(parse_cpu_list_strict("0-4095,4096-8191,8192-12287").is_err());
+        let too_long = format!("0,{}", "1,".repeat(70));
+        assert!(too_long.len() > 128);
+        assert!(parse_cpu_list_strict(&too_long).is_err());
     }
 
     #[test]

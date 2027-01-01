@@ -1,6 +1,6 @@
 # Değişiklik Günlüğü
 
-## [Yayınlanmadı] — P0 düzeltmeleri + oyunmodu 1. aşama
+## [Yayınlanmadı] — P0 düzeltmeleri + oyunmodu 1., 2., 4., 5. ve 6. aşamalar
 
 ### Eklenenler
 
@@ -30,7 +30,59 @@
     uyarıları, sıfır fark gürültüsünde belirsizlik, enjekte edilmiş kazanç/gerileme,
     yetersiz/sıra dışı koşular, tahrif edilmiş log dışlama, doğrulama akışı ve
     uyuşmayan doğrulama reddi (10 yeni birim testi); `analiz` ve `kiyasla` için uçtan
-    uca CLI testleri (toplam 134 birim + 9 CLI testi).
+    uca CLI testleri.
+
+- **oyunmodu 2. aşama — oturum, geri alma ve gözetmen** (`src/oyunmodu/session.rs`,
+  `src/oyunmodu/watchdog.rs`, `src/bin/oyunmodu.rs`):
+  - Oturumlar `$ABREK_STATE_DIR/oyunmodu/sessions/<kimlik>.json` altında atomik olarak
+    saklanır (`active`/`restored`/`failed`); her değişiklik türü (`irq_affinity`) eski ve
+    yeni değerleri (IRQ numarası, etiket, eski/yeni CPU listesi) taşır. Oturum kimliği
+    katı biçimde doğrulanır (yol geçişi reddedilir).
+  - `oyunmodu oturum listele [--json]` ve `oyunmodu oturum goster --oturum <kimlik> [--json]`
+    salt okunurdur; `active` oturumun sahibi PID yaşamıyorsa etkin durum `stale`
+    ("sahipsiz/çökük (geri alma bekliyor)") olarak raporlanır.
+  - `oyunmodu geri-al --oturum <kimlik>` yalnızca planı gösterir (sahibi yaşayan oturum
+    için uyarır); `--uygula` eski değerleri privhelper `irq_affinity` işlemiyle geri yazar,
+    oturumu `restored` yapar; geri alma başarısız olursa oturum `active` kalır ve not
+    düşülür. `restored`/`failed` oturumlar root çağrılmadan reddedilir.
+  - Gözetmen (`watchdog`): geçici değişiklik uygulanmış komutlarda ana iş parçacığında
+    `SIGINT`/`SIGTERM`/`SIGHUP` engellenir; ayrı iş parçacığı `sigtimedwait` ile sinyali
+    yakalar, çocuk sürece iletir, `RestoreOnce` ile geri almayı **tam bir kez** çalıştırır
+    ve sinyali varsayılan davranışla yeniden yükseltir. Normal çıkış/hata durumunda da
+    geri alma çalışır. Komut gözetmen iş parçacığından önce başlatılır (PID yarışı yok).
+- **oyunmodu 4. aşama — salt okunur gözlem (`olc`)** (`src/oyunmodu/monitor.rs`):
+  - `/proc/stat`, `/proc/pressure/*`, `/proc/meminfo`, `/proc/loadavg`,
+    `/proc/interrupts` ve isteğe bağlı `/sys` cpufreq/sıcaklık kaynaklarından örnekleme;
+    metin ve JSON raporu, ağırlıklı ortalamalar, PSI duraklama oranları ve IRQ hızı
+    sıralaması. Eksik kaynaklar sessizce atlanmaz, `—` olarak raporlanır.
+  - `--sure`, `--aralik-ms`, `--json`, `--kaydet`, `--etiket` ve sarmalanan komut:
+    komutun çıkış kodu korunur, `--json` modunda komutun stdout'u stderr'e yönlendirilir;
+    `--kaydet` raporu `$ABREK_STATE_DIR/oyunmodu/monitor/` altına arşivler.
+- **oyunmodu 5. aşama — geçici CPU izolasyonu (`run`)** (`src/oyunmodu/isolate.rs`):
+  - Komut normal kullanıcı olarak geçici `systemd-run --user --scope --quiet --collect
+    --unit=... -p AllowedCPUs=<liste> -- <komut>` kapsamında çalışır; root yoktur, kalıcı
+    birim/ayar yazılmaz, çıkış kodu korunur.
+  - CPU seçimi `/sys` topolojisinden: hibrit CPU'da P çekirdekleri, homojen CPU'da
+    fiziksel çekirdeklerin yarısı; SMT kardeşleri otomatik modda birlikte tutulur, açık
+    listede ayrılırsa uyarı verilir. `--plan [--json]`, `--cpular`; cgroup v2 + `cpuset`
+    + systemd ≥ 252 yoksa plan `applicable: false` olur ve çalıştırma reddedilir.
+- **oyunmodu 6. aşama — IRQ CPU yönlendirme (`irq planla|uygula`)** (`src/oyunmodu/irqroute.rs`):
+  - `planla`: `/proc/interrupts`, `/proc/irq/<N>/smp_affinity_list` ve `/sys` üzerinden
+    salt okunur plan; `--cpular` hedefi, `--gpu` (varsayılan) veya tekrarlanabilir
+    `--hat <IRQ>` (birbiriyle çelişirse reddedilir); paylaşımlı IRQ hatları varsayılan
+    olarak atlanır, `--paylasimli` ile dahil edilir.
+  - `uygula`: `--uygula` olmadan yalnızca plan; `--uygula` ile önce oturum kaydedilir,
+    sonra `irq_affinity` işlemleri uygulanır. Uygulama hatasında otomatik geri alınır;
+    komut sarmalanmışsa gözetmen altında çalışır ve çıkışta/sinyalde geri alınır, komut
+    yoksa oturum sahipsiz `active` kalır ve elle `geri-al --uygula` bekler.
+- **`assets/privhelper.py` — `irq_affinity` işlemi**: IRQ (1–65535) ve kanonik CPU listesi
+  doğrulaması (boşluksuz, sınırlı uzunluk/aralık/toplam, yalnızca çevrimiçi CPU'lar),
+  `/proc/irq/<N>/smp_affinity_list` için sembolik bağlantı/eksik dosya reddi ve
+  fail-closed toplu doğrulama. Python testleri: `tests/test_privhelper.py` (sahte
+  `/proc` + `/sys` dosya sistemiyle 13 test; gerçek sistem dosyalarına yazılmaz).
+- Testler: `session`/`watchdog`/`monitor`/`isolate`/`irqroute` için yeni birim testleri
+  ve `tests/cli.rs` içinde yeni komutlar için uçtan uca testler (toplam 158 birim +
+  13 CLI + 13 Python testi).
 
 ### Değişenler ve düzeltmeler
 
@@ -43,9 +95,21 @@
   şekilde düzeltildi: GameMode varken ve ananicy aktifken kapatma, GameMode yokken ve
   kapalıyken açma önerilir; test eklendi.
 - `Cargo.toml`: `default-run = "abrek-optimizer"` eklendi.
-- `scripts/check.sh` ve CI: `--locked` clippy/test/build, kabuk sözdizimi, `analiz`
-  duman testi ve `kiyasla --help` kontrolü; `oyunmodu` keşif metni 1. aşamaya işaret eder.
-- `README.md`: 1. aşama iş akışı, istatistik kuralları, arşiv dizini ve test notları.
+- `oyunmodu::topology::parse_cpu_list_strict`: kullanıcı CPU listeleri artık
+  `privhelper.py` ile aynı katı kurallarla doğrulanır (boşluk/kontrol karakteri yok,
+  artan aralıklar, en fazla 128 karakter, 4096 aralıklı, 8192 CPU, en büyük kimlik
+  65535; yinelenenler küme olarak sayılır). IRQ dosyalarından okunan değerlerde yalnızca
+  dosya uçlarındaki satır sonu kırpılır.
+- CLI çıktı ayrımı: `run` komut çalıştırırken plan stderr'e yazılır (komutun stdout'u
+  temiz kalır); `irq uygula --uygula` JSON modunda veya komut sarmalarken planı stderr'e
+  yazar; `irq uygula --json` (dry-run) `--uygula` gereksinimini stderr'de hatırlatır.
+- `scripts/check.sh` ve CI: `--locked` fmt/clippy/test/build, kabuk sözdizimi,
+  `tests/test_privhelper.py` (Python, `PYTHONDONTWRITEBYTECODE=1`), yardımcı
+  çalıştırılabilirlik kontrolü ve `kesif`, `analiz`, `oturum listele`, `olc`,
+  `run --plan`, `irq planla` duman testleri (geçici `ABREK_STATE_DIR` ile).
+- `.gitignore`: `__pycache__/` ve `*.pyc` eklendi.
+- `README.md`: 2., 4., 5. ve 6. aşama komutları, gözetmen/geri alma davranışı, durum
+  dizinleri, `irq_affinity` yardımcı işlemi, modül haritası ve test notları.
 
 ## [0.5.1] — Görsel yenileme + oyunmodu 0. aşama (2027-01-01)
 

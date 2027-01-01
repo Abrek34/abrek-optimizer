@@ -114,12 +114,20 @@ abrek-optimizer --game 730 %command%
 oyun bittikten sonra ayarları geri yükler; yarıda kesilen oturumlar `--recover` ile
 temizlenir.
 
-## Oyunmodu CLI (0. aşama: keşif, 1. aşama: kıyaslama)
+## Oyunmodu CLI (0–6. aşamalar)
 
 `oyunmodu`, ölçüm tabanlı oyun performansı yardımcısıdır. Hiçbir kazancı ölçmeden
 iddia etmez; bir ayarı değiştirmeden önce eski değeri kaydeder ve değişikliği geri
-alınabilir yapar. **0. aşama (keşif)** ve **1. aşama (MangoHud CSV analizi + turlu
-istatistiksel kıyaslama + doğrulama turu)** hazırdır:
+alınabilir yapar. Hazır aşamalar (ürün planındaki numaralarla; ayrı bir 3. aşama
+modülü yoktur):
+
+- **0. aşama — keşif**: `kesif` salt okunur sistem raporu
+- **1. aşama — kıyaslama**: `analiz`, `kiyasla` MangoHud CSV analizi ve turlu istatistik
+- **2. aşama — oturum/geri alma/gözetmen**: `oturum`, `geri-al` ve sarmalanan komutlarda
+  sinyalde otomatik geri alma
+- **4. aşama — gözlem**: `olc` salt okunur CPU/PSI/bellek/IRQ/frekans/sıcaklık ölçümü
+- **5. aşama — CPU izolasyonu**: `run` geçici kullanıcı systemd kapsamı (root yok)
+- **6. aşama — IRQ yönlendirme**: `irq planla|uygula` geçici IRQ affinity ve geri alma
 
 ```bash
 oyunmodu kesif            # İnsan okunur sistem raporu (salt okunur)
@@ -212,6 +220,93 @@ MangoHud'u `log_interval` (0 = kare modu, >0 = ms zaman aralığı) ve istenirse
 `log_duration` ile çalıştırıp oluşan CSV'yi `ekle --log` ile verin. Aynı dosyayı
 iki faza da eklemeyin; `ekle` sırayı otomatik numaralandırır.
 
+### 2. aşama: oturum kaydı, geri alma ve gözetmen (watchdog)
+
+Geçici bir değişiklik uygulanmadan **önce** eski değerler `$ABREK_STATE_DIR/oyunmodu/sessions/<kimlik>.json`
+dosyasına atomik olarak kaydedilir (durum: `active`, `restored`, `failed`). Oturumlar
+salt okunur komutlarla incelenir:
+
+```bash
+oyunmodu oturum listele [--json]              # Kayıtlı oturumlar ve etkin durumları
+oyunmodu oturum goster --oturum <kimlik> [--json]
+oyunmodu geri-al --oturum <kimlik>            # YALNIZCA PLAN: eski değerleri ve uyarıları göster
+oyunmodu geri-al --oturum <kimlik> --uygula   # Root geri almayı privhelper ile uygula
+```
+
+- **Sahipsiz/çökük oturum (`stale`)**: `active` görünen bir oturumun sahibi PID artık
+  yaşamıyorsa (çökme veya `SIGKILL`) etkin durum `sahipsiz/çökük (geri alma bekliyor)`
+  olarak raporlanır; `geri-al` planı sahibi hâlâ yaşayan oturumlar için de uyarı verir.
+  `restored`/`failed` oturumlar için `--uygula` bile root çağırmadan reddedilir.
+- **Gözetmen**: `irq uygula --uygula -- <komut>` gibi sarmalanan komutlarda gözetmen
+  ana iş parçacığında `SIGINT`/`SIGTERM`/`SIGHUP` sinyallerini engeller; ayrı bir iş
+  parçacığı `sigtimedwait` ile sinyali yakalar, çocuk sürece iletir, geri almayı **tam
+  bir kez** (`RestoreOnce`) çalıştırır ve sinyali varsayılan davranışla yeniden yükseltir.
+  Normal çıkış ve hata durumlarında da geri alma çalışır. `SIGKILL` yakalanamaz; bu
+  durumda oturum `active` kalır, sahibi ölü olduğu için `stale` görünür ve
+  `oyunmodu geri-al --oturum <kimlik> --uygula` ile elle geri alınır.
+- Değişiklikler kalıcı değildir; oturum dosyası yalnızca kayıt ve geri alma içindir.
+
+### 4. aşama: salt okunur gözlem (`olc`)
+
+```bash
+oyunmodu olc --sure 10                              # 10 saniyelik metin raporu
+oyunmodu olc --json --aralik-ms 250 --sure 5        # JSON raporu
+oyunmodu olc --kaydet --etiket cs2-oturum --sure 30 # Ayrıca arşivle
+oyunmodu olc --json -- ./oyun.sh                    # Komutu gözlemle, çıkış kodunu koru
+```
+
+- `/proc/stat`, `/proc/pressure/*` (PSI), `/proc/meminfo`, `/proc/loadavg`,
+  `/proc/interrupts` ve varsa `/sys` cpufreq/sıcaklık kaynaklarından **salt okunur**
+  örnekler alır; CPU meşguliyeti, iowait/steal, PSI duraklama oranları, ağırlıklı
+  örnek ortalamaları ve IRQ hızları raporlanır. Eksik kaynaklar (`—`) olarak gösterilir.
+- Komut verildiğinde `--sure` ile birlikte kullanılamaz; ölçüm komut bitince biter ve
+  komutun çıkış kodu `oyunmodu`'nun çıkış kodu olur. `--json` ile komutun stdout'u
+  stderr'e yönlendirilir; böylece stdout yalnızca geçerli JSON kalır.
+- Yalnızca `--kaydet` verildiğinde rapor `$ABREK_STATE_DIR/oyunmodu/monitor/` altına
+  JSON olarak arşivlenir. Rapor tek başına performans kazancı kanıtı değildir;
+  kıyaslama için `kiyasla` kullanılır.
+
+### 5. aşama: geçici CPU izolasyonu (`run`)
+
+```bash
+oyunmodu run --plan --json -- ./oyun            # Yalnızca plan (komut çalışmaz)
+oyunmodu run -- ./oyun                          # Otomatik CPU seçimiyle çalıştır
+oyunmodu run --cpular 0-3 -- ./oyun             # Açık oyun CPU listesiyle çalıştır
+```
+
+- Komut **normal kullanıcı** olarak geçici `systemd-run --user --scope --quiet --collect
+  --unit=... -p AllowedCPUs=<liste> -- <komut>` kapsamında çalışır; root işlemi yoktur,
+  kalıcı birim/ayar yazılmaz ve kapsam çıkışta otomatik kaldırılır. Çıkış kodu korunur.
+- Otomatik seçim `/sys` topolojisinden yapılır: hibrit CPU'da P çekirdekleri, homojen
+  CPU'da fiziksel çekirdeklerin yarısı oyuna ayrılır; SMT kardeşleri birlikte tutulur.
+  Açık listede kardeşler ayrılırsa plan uyarı verir. Ev sahibi CPU'lar not olarak gösterilir.
+- cgroup v2 + `cpuset` denetleyicisi, `systemd-run` ve systemd ≥ 252 yoksa plan
+  `applicable: false` olur ve komut çalıştırılmaz. `--json` yalnızca `--plan` ile
+  kullanılabilir; çalışan komutun stdout'u `oyunmodu`'ya aittir (plan stderr'e yazılır).
+
+### 6. aşama: IRQ CPU yönlendirme (`irq planla|uygula`)
+
+```bash
+oyunmodu irq planla --cpular 8-11               # GPU IRQ'ları için salt okunur plan
+oyunmodu irq planla --cpular 8-11 --hat 16 --json
+oyunmodu irq uygula --cpular 8-11 --uygula      # Geçici uygula (oturum açar; elle geri al)
+oyunmodu irq uygula --cpular 8-11 --uygula -- ./oyun  # Komut boyunca uygula, otomatik geri al
+```
+
+- `planla` salt okunur: `/proc/interrupts`, `/proc/irq/<N>/smp_affinity_list` ve `/sys`
+  okunur. Varsayılan seçim `--gpu` (GPU IRQ hatları); `--hat <IRQ>` birden çok kez
+  verilebilir ve `--gpu` ile birlikte kullanılamaz. Paylaşımlı IRQ hatları varsayılan
+  olarak atlanır; `--paylasimli` ile plana dahil edilir. Yalnızca ilk hattın değil,
+  tüm seçili hatların eski/yeni CPU listeleri planda görünür.
+- `uygula` `--uygula` olmadan yalnızca planı gösterir (root çağrısı yok). `--uygula` ile
+  önce oturum kaydedilir, sonra hatlar privhelper'ın `irq_affinity` işlemiyle yazılır;
+  uygulama kısmen başarısız olursa otomatik geri alınır. Sarmalanan komut varsa
+  gözetmen altında çalışır ve çıkışta/sinyalde oturum geri alınır; komut yoksa oturum
+  sahipsiz `active` kalır ve `geri-al --oturum <kimlik> --uygula` bekler.
+- IRQ affinity değişiklikleri **yeniden başlatmada kaybolur**; hiçbir kalıcı yapılandırma
+  dosyası yazılmaz. Paylaşımlı hatlarda diğer aygıtlar da etkilenebileceği için kazanç
+  ölçülmeden iddia edilmez.
+
 ## Ayrıcalıklı İşlem Modeli (privhelper)
 
 UI, root gerektiren komutları doğrudan `sudo` ile çalıştırmaz. `src/core/privops.rs`
@@ -225,6 +320,13 @@ komutları yanlarında yapılandırılmış `ops` listesiyle taşır ve `pkexec`
   sembolik bağlantı değildir; `install.sh` ve `privops::find_helper` bunu doğrular.
 - `ABREK_PRIVHELPER` ortam değişkeni yalnızca geliştirme/test amacıyla özel bir yardımcı
   yolu belirtmek için kullanılabilir (root sahiplik doğrulaması bu yolda yapılmaz).
+- **IRQ geri alma işlemi (`irq_affinity`)**: `oyunmodu` oturumlarının eski IRQ CPU
+  listelerini geri yazmak için eklenen tek yeni işlemdir. IRQ numarası 1–65535 aralığında
+  olmalı, CPU listesi kanonik biçimde (`0-3,8` gibi; boşluksuz, artan aralıklar, en fazla
+  128 karakter / 4096 aralık / 8192 CPU) verilmeli ve yalnızca `/sys/devices/system/cpu/online`
+  içindeki çevrimiçi CPU'ları içermelidir. Hedef `/proc/irq/<N>/smp_affinity_list`
+  sembolik bağlantı değilse ve mevcutsa yazılır; dosya yoksa veya doğrulama başarısızsa
+  işlem reddedilir. Tüm istekler yine çalıştırılmadan önce toplu doğrulanır (fail-closed).
 
 Yardımcı bulunamazsa veya `pkexec` yoksa ayrıcalıklı işlemler hata mesajıyla durur;
 `install.sh --install-helper` (veya `--system-only`) ile kurulabilir.
@@ -233,7 +335,7 @@ Yardımcı bulunamazsa veya `pkexec` yoksa ayrıcalıklı işlemler hata mesajı
 
 | Amaç | Varsayılan | Geçersiz kılma |
 | --- | --- | --- |
-| Durum (`abrek.log`, `history.jsonl`, `trend.jsonl`, snapshot'lar, bekleyen oturum, `oyunmodu/rounds/` arşivi) | `~/.local/state/abrek` | `ABREK_STATE_DIR` veya `XDG_STATE_HOME` |
+| Durum (`abrek.log`, `history.jsonl`, `trend.jsonl`, snapshot'lar, bekleyen oturum, `oyunmodu/rounds/`, `oyunmodu/monitor/`, `oyunmodu/sessions/` arşivleri) | `~/.local/state/abrek` | `ABREK_STATE_DIR` veya `XDG_STATE_HOME` |
 | Yapılandırma (`profiles.json`, `settings.json`) | `~/.config/abrek` | `ABREK_CONFIG_DIR` veya `XDG_CONFIG_HOME` |
 | Özel ayrıcalıklı yardımcı yolu | — | `ABREK_PRIVHELPER` |
 | Ev dizini | `$HOME` | `HOME` |
@@ -267,8 +369,8 @@ ortam değişkenleriyle izole edilebilir.
 | `core/gameopt/*` | `core/gameopt/*` (models, helpers, detect, commands, recommendations) |
 | `core/games/*` | `core/games/*` (models, library, cache, tweaks, launch) |
 | `ui/*` | `ui/main_window.rs`, `ui/theme.rs` (egui) |
-| — (yeni) | `oyunmodu/` (`topology`, `irq`, `discover`, `bench`) + `bin/oyunmodu.rs` |
-| `privhelper.py` | `assets/privhelper.py` (değiştirilmeden kopyalanır) |
+| — (yeni) | `oyunmodu/` (`topology`, `irq`, `discover`, `bench`, `session`, `watchdog`, `monitor`, `isolate`, `irqroute`) + `bin/oyunmodu.rs` |
+| `privhelper.py` | `assets/privhelper.py` (Rust portu; `irq_affinity` geri alma işlemi eklendi) |
 
 ## Testler ve CI
 
@@ -276,22 +378,35 @@ ortam değişkenleriyle izole edilebilir.
 cargo test                    # birim testleri + uçtan uca CLI testleri
 cargo clippy --all-targets -- -D warnings
 cargo fmt --all -- --check
-bash scripts/check.sh         # kabuk sözdizimi + fmt + clippy + test + CLI duman testi
+bash scripts/check.sh         # kabuk sözdizimi + fmt + clippy + test + Python testleri + CLI duman testi
 ```
 
 - Birim testleri çekirdek modüllerin içindedir (`#[cfg(test)] mod tests`); ortam
   değiştiren testler `paths::TEST_ENV_LOCK` + `paths::EnvGuard` kullanır.
 - `tests/cli.rs` derlenmiş ikilileri çalıştırarak `--version`, `--help`,
-  `--doctor --json`, `--game`, `oyunmodu kesif [--json]`, `oyunmodu analiz` ve
-  `oyunmodu kiyasla` (arşiv + rapor + doğrulama uyarısı) doğrulamalarını sınar.
+  `--doctor --json`, `--game`, `oyunmodu kesif [--json]`, `oyunmodu analiz`,
+  `oyunmodu kiyasla` (arşiv + rapor + doğrulama uyarısı), `oyunmodu oturum`/`geri-al`
+  (boş liste, fikstür oturumlar, sahipsiz/etkin durum, salt okunur plan, geçersiz kimlik),
+  `oyunmodu olc` (JSON/metin, arşiv, komut çıkış kodu ve stdout yönlendirmesi),
+  `oyunmodu run --plan` (JSON/metin, otomatik/açık CPU, geçersiz CPU) ve
+  `oyunmodu irq planla|uygula` (plan, seçim/çelişki doğrulaması) doğrulamalarını sınar.
 - `oyunmodu` birim testleri fikstür `/sys` + `/proc` ağaçlarıyla topoloji, IRQ ve keşif
   raporunu; `bench` testleri SHA-256 vektörleri, kare/zaman modu ayrıştırma, ısınma,
   geçersiz satır/eksik frametime uyarıları, bootstrap GA/MDE kararı, sıra ihlali,
-  tahrif edilmiş log dışlama ve doğrulama turu akışını geçici durum dizinlerinde
-  (`ABREK_STATE_DIR`) sınar; testler sistem ayarı değiştirmez.
+  tahrif edilmiş log dışlama ve doğrulama turu akışını; `session`/`irqroute` testleri
+  oturum kaydı, sahipsiz tespiti, geri alma/geri yükleme kuyruğu, IRQ seçimi, paylaşımlı
+  hat atlama, uygulama hatasında otomatik geri alma ve geri alma yürütücüsünü;
+  `watchdog` testleri `RestoreOnce` tekilliğini ve korumalı komut akışını; `monitor`
+  testleri örnek/özet/arşiv biçimini; `isolate` testleri CPU bölümleme, systemd sürüm
+  ayrıştırma ve kapsam argv'sini geçici durum dizinlerinde (`ABREK_STATE_DIR`) sınar;
+  testler sistem ayarı değiştirmez ve gerçek root çağırmaz.
+- `tests/test_privhelper.py`: `assets/privhelper.py` içindeki `irq_affinity` doğrulayıcı
+  ve işleyicisini sahte `/proc` + `/sys` dosya sistemiyle sınar (geçersiz IRQ/CPU listesi,
+  çevrimdışı CPU, eksik/sembolik bağlantılı dosya, yazma hatası, toplu doğrulama).
+  `PYTHONDONTWRITEBYTECODE=1 python3 tests/test_privhelper.py` ile çalıştırılır.
 - GitHub Actions iş akışı (`.github/workflows/ci.yml`): kabuk sözdizimi, `--locked`
-  fmt/clippy/test, release derlemesi ve CLI duman testleri (`kesif`, `analiz`,
-  `kiyasla`).
+  fmt/clippy/test, Python privhelper testleri, release derlemesi ve CLI duman testleri
+  (`kesif`, `kiyasla`, `oturum`, `olc`, `run --plan`, `irq planla`).
 
 ## Tasarım Notları
 

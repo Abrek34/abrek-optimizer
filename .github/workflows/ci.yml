@@ -45,6 +45,11 @@ jobs:
       - name: Testler
         run: cargo test --locked --all-targets
 
+      - name: Ayrıcalıklı yardımcı testleri
+        run: |
+          test -x assets/privhelper.py
+          PYTHONDONTWRITEBYTECODE=1 python3 tests/test_privhelper.py
+
       - name: Release derlemesi
         run: cargo build --locked --release
 
@@ -59,5 +64,18 @@ jobs:
           test "$code" -eq 0 -o "$code" -eq 1
           ./target/release/oyunmodu --version
           ./target/release/oyunmodu --help
+          for needle in kesif kiyasla oturum geri-al olc run irq; do
+            ./target/release/oyunmodu --help | grep -Fq -- "$needle"
+          done
           ./target/release/oyunmodu kesif --json | grep -Fq '"stage": 0'
           ./target/release/oyunmodu kiyasla --help | grep -Fq 'baslat'
+          SMOKE_DIR="$(mktemp -d)"
+          trap 'rm -rf "$SMOKE_DIR"' EXIT
+          export ABREK_STATE_DIR="$SMOKE_DIR/state"
+          ./target/release/oyunmodu oturum listele --json | grep -Fq '[]'
+          ./target/release/oyunmodu olc --json --sure 0.2 --aralik-ms 50 --kaydet > "$SMOKE_DIR/olc.json"
+          grep -Fq '"stage": 4' "$SMOKE_DIR/olc.json"
+          grep -Fq '"archive_path"' "$SMOKE_DIR/olc.json"
+          ./target/release/oyunmodu run --plan --json -- /bin/true | grep -Fq '"stage": 5'
+          FIRST_CPU="$(cut -d, -f1 /sys/devices/system/cpu/online | cut -d- -f1)"
+          ./target/release/oyunmodu irq planla --cpular "$FIRST_CPU" --json | grep -Fq '"target_list"'

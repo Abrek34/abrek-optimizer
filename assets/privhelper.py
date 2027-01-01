@@ -74,6 +74,11 @@ USER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,31}$")
 X3D_PATH_RE = re.compile(
     r"^/sys/(?:bus/platform|bus/wmi)/drivers/amd_x3d_vcache/[A-Za-z0-9_.:-]+/amd_x3d_mode$"
 )
+CPU_LIST_RE = re.compile(r"^[0-9]+(?:-[0-9]+)?(?:,[0-9]+(?:-[0-9]+)?)*$")
+MAX_CPU_LIST_LEN = 128
+MAX_CPU_ID = 65535
+MAX_CPU_RANGE = 4096
+MAX_CPU_TOTAL = 8192
 
 PIPEWIRE_RT_CONTENT = (
     "@audio   - rtprio     95\n"
@@ -279,6 +284,63 @@ def _v_sysctl_revert(op: dict[str, Any]) -> dict[str, Any]:
     return {"op": "sysctl_revert"}
 
 
+def _parse_cpu_list(
+    text: str, *, field: str = "cpus", max_len: int = MAX_CPU_LIST_LEN,
+    max_range: int = MAX_CPU_RANGE, max_total: int = MAX_CPU_TOTAL,
+) -> list[int]:
+    """Katı CPU listesi ayrıştırır (`0-3,8`); bozuk/boş parçayı reddeder."""
+    if not isinstance(text, str) or not text or len(text) > max_len:
+        raise ValueError(f"'{field}' geçersiz CPU listesi")
+    if not CPU_LIST_RE.fullmatch(text):
+        raise ValueError(f"'{field}' biçimi geçersiz: {text[:40]!r}")
+    cpus: set[int] = set()
+    for part in text.split(","):
+        if "-" in part:
+            a_s, b_s = part.split("-", 1)
+            a, b = int(a_s), int(b_s)
+            if a > b:
+                raise ValueError(f"'{field}' CPU aralığı ters: {part!r}")
+            if b > MAX_CPU_ID:
+                raise ValueError(f"'{field}' CPU numarası çok büyük: {b}")
+            if b - a > max_range:
+                raise ValueError(f"'{field}' CPU aralığı çok geniş: {part!r}")
+            nums = range(a, b + 1)
+        else:
+            n = int(part)
+            if n > MAX_CPU_ID:
+                raise ValueError(f"'{field}' CPU numarası çok büyük: {n}")
+            nums = (n,)
+        for n in nums:
+            cpus.add(n)
+            if len(cpus) > max_total:
+                raise ValueError(f"'{field}' çok fazla CPU içeriyor")
+    if not cpus:
+        raise ValueError(f"'{field}' boş olamaz")
+    return sorted(cpus)
+
+
+def _format_cpu_list(cpus: list[int]) -> str:
+    if not cpus:
+        return ""
+    parts: list[str] = []
+    start = prev = cpus[0]
+    for n in cpus[1:]:
+        if n == prev + 1:
+            prev = n
+            continue
+        parts.append(str(start) if start == prev else f"{start}-{prev}")
+        start = prev = n
+    parts.append(str(start) if start == prev else f"{start}-{prev}")
+    return ",".join(parts)
+
+
+def _v_irq_affinity(op: dict[str, Any]) -> dict[str, Any]:
+    irq = _int_field(op, "irq", lo=1, hi=65535)
+    raw = _str_field(op, "cpus", regex=CPU_LIST_RE, max_len=MAX_CPU_LIST_LEN)
+    cpus = _parse_cpu_list(raw)
+    return {"op": "irq_affinity", "irq": irq, "cpus": _format_cpu_list(cpus)}
+
+
 def _v_sysctl_restore_files(op: dict[str, Any]) -> dict[str, Any]:
     return {
         "op": "sysctl_restore_files",
@@ -381,6 +443,7 @@ VALIDATORS = {
     "sysctl": _v_sysctl,
     "sysctl_revert": _v_sysctl_revert,
     "sysctl_restore_files": _v_sysctl_restore_files,
+    "irq_affinity": _v_irq_affinity,
     "thp": _v_thp,
     "x3d": _v_x3d,
     "amd_gpu_level": _v_amd_gpu_level,
@@ -667,6 +730,33 @@ def _op_service(op: dict[str, Any]) -> str:
     return f"{op['unit']}: {op['action']}"
 
 
+def _op_irq_affinity(op: dict[str, Any]) -> str:
+    irq = op["irq"]
+    cpus = op["cpus"]
+    path = f"/proc/irq/{irq}/smp_affinity_list"
+    if os.path.islink(path) or not os.path.isfile(path):
+        raise OpError(f"IRQ {irq} için smp_affinity_list bulunamadı.")
+    online_raw = _read_file("/sys/devices/system/cpu/online").strip()
+    try:
+        online = set(_parse_cpu_list(
+            online_raw, field="online", max_len=256, max_range=8192, max_total=16384,
+        ))
+    except ValueError as e:
+        raise OpError(f"Çevrimiçi CPU listesi okunamadı: {e}") from e
+    wanted = set(_parse_cpu_list(cpus))
+    missing = sorted(wanted - online)
+    if missing:
+        preview = _format_cpu_list(missing[:8])
+        raise OpError(f"IRQ {irq}: çevrimdışı CPU(lar) hedef olamaz: {preview}")
+    before = _read_file(path).strip()
+    try:
+        _write_sysfs(path, cpus + "\n")
+    except OSError as e:
+        raise OpError(f"IRQ {irq} CPU listesi yazılamadı: {e}") from e
+    after = _read_file(path).strip() or cpus
+    return f"IRQ {irq}: CPU {before or '?'} -> {after} (geçici; oturumda geri alınır)"
+
+
 def _op_pipewire_rt(op: dict[str, Any]) -> str:
     user = op["user"]
     try:
@@ -859,6 +949,7 @@ HANDLERS = {
     "sysctl": _op_sysctl,
     "sysctl_revert": _op_sysctl_revert,
     "sysctl_restore_files": _op_sysctl_restore_files,
+    "irq_affinity": _op_irq_affinity,
     "thp": _op_thp,
     "x3d": _op_x3d,
     "amd_gpu_level": _op_amd_gpu_level,
