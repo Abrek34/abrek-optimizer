@@ -1,8 +1,41 @@
 # Değişiklik Günlüğü
 
-## [Yayınlanmadı] — P0 düzeltmeleri + oyunmodu 1., 2., 4., 5. ve 6. aşamalar
+## [0.6.0] — P0 düzeltmeleri + oyunmodu 1., 2., 4., 5. ve 6. aşamalar (2027-01-01)
 
 ### Eklenenler
+
+- **GUI — Oyun Modu panelleri (1., 2., 4., 5. ve 6. aşamalar)**
+  (`src/ui/oyunmodu_panels.rs`, `src/ui/main_window.rs`, `src/i18n.rs`):
+  - **Kıyaslama (1. aşama)**: tur listesi/ayrıntısı, yeni tur başlatma (meta veri +
+    sürüm girişleri), koşu ekleme (temel/aday, MangoHud CSV yolu), ön/doğrulama raporu
+    oluşturma (metin/JSON görünümü, nihai karar ve gerekçeler) ve tek log analizi.
+    Ağır işler (tur başlatma, koşu ekleme, rapor, analiz) arka plan iş parçacığında
+    çalışır; arayüz beklemez, iş sırasında 200 ms'de bir yeniden çizilir.
+  - **Oturumlar (2. aşama)**: oturum listesi, etkin durum (`etkin` / `sahipsiz` /
+    `geri alındı` / `başarısız`), değişiklikler ve geri yazılacak eski değerler, root
+    yardımcısına gidecek geri alma JSON'u; root geri alma yalnızca onay kutusu
+    işaretlendikten sonra `privops` üzerinden çalışır ve geçmişe kaydedilir.
+  - **Gözlem (4. aşama)**: aralık/süre/etiket/arşiv seçenekleriyle salt okunur örnekleme,
+    ilerleme göstergesi, `Durdur` ile iptal (50 ms dilimlerle duyarlı), metin/JSON
+    rapor görünümü ve isteğe bağlı arşivleme. Sarmalanan komutla gözlem için CLI
+    yönlendirmesi gösterilir.
+  - **CPU İzolasyonu (5. aşama)**: CPU listesi (boş = otomatik) ve tırnaklı komut
+    satırı (`split_command_line`, kabuk yok) ile plan oluşturma; plan uygulanabilirse
+    arka plan iş parçacığında `systemd-run --user --scope` ile çalıştırma ve çıkış kodu.
+  - **IRQ Yönlendirme (6. aşama)**: hedef CPU listesi, GPU IRQ veya belirli IRQ
+    numaraları, paylaşımlı hat seçeneğiyle salt okunur plan; uygulama kartında root
+    uyarısı, hedef/seçili hat özeti ve geri alma komutu gösterilir; yalnızca onay
+    kutusu işaretlenince oturum kaydedilip `irq_affinity` işlemleri uygulanır.
+  - Tüm yeni metinler için Türkçe/İngilizce sözlük girdileri eklendi; yeni ikon
+    gerektirmeyen sade egui bileşenleri kullanıldı.
+- **Gözetmen sinyal testi** (`tests/watchdog_signal.rs`, `[[test]] harness = false`):
+  kendini yardımcı kip ortam değişkenleriyle yeniden başlatan tek iş parçacıklı özel
+  test ikilisi; `SIGTERM`, `SIGINT` ve `SIGHUP` için ayrı ayrı çocuk sürecin
+  sonlandığını, geri almanın **tam bir kez** çalıştığını ve sarmalayıcının sinyalle
+  veya `128+sinyal` çıkış koduyla sonlandığını doğrular (`SIGTERM`/`SIGINT`/`SIGHUP`).
+- `oyunmodu::isolate::split_command_line`: POSIX benzeri boşluk/tırnak/kaçış
+  ayrıştırması (kabuk genişletmesi yok; NUL, dengelenmemiş tırnak ve sonda kaçış
+  reddedilir); GUI komut satırı girişi ve birim testi eklendi.
 
 - **oyunmodu 1. aşama — kıyaslama** (`src/oyunmodu/bench.rs`,
   `src/bin/oyunmodu.rs`):
@@ -80,9 +113,13 @@
   `/proc/irq/<N>/smp_affinity_list` için sembolik bağlantı/eksik dosya reddi ve
   fail-closed toplu doğrulama. Python testleri: `tests/test_privhelper.py` (sahte
   `/proc` + `/sys` dosya sistemiyle 13 test; gerçek sistem dosyalarına yazılmaz).
-- Testler: `session`/`watchdog`/`monitor`/`isolate`/`irqroute` için yeni birim testleri
-  ve `tests/cli.rs` içinde yeni komutlar için uçtan uca testler (toplam 158 birim +
-  13 CLI + 13 Python testi).
+- Testler: `session`/`watchdog`/`monitor`/`isolate`/`irqroute` ve GUI panel
+  yardımcıları için yeni birim testleri, `tests/cli.rs` içinde yeni komutlar için uçtan
+  uca testler ve `tests/watchdog_signal.rs` gözetmen sinyal testi (toplam 162 birim +
+  13 CLI + 1 gözetmen sinyal ikilisi + 13 Python testi). GUI panel testi, gerçek pencere
+  açmadan egui `Context` ile beş paneli çizer; geçici durum dizininde fikstür oturumu
+  listeler, 4. aşama gözlem iş parçacığını çalıştırıp raporu arşivler ve geçersiz
+  plan girdilerinin hata mesajına dönüştüğünü doğrular.
 
 ### Değişenler ve düzeltmeler
 

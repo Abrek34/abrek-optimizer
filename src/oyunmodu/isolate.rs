@@ -459,6 +459,91 @@ where
     runner(&plan.argv).map_err(|e| OyunError(format!("İzole komut çalıştırılamadı: {e}")))
 }
 
+/// POSIX benzeri basit komut satırı ayrıştırıcı: boşlukla ayırır, tek/çift
+/// tırnak ve ters bölü kaçışını destekler. Kabuk genişletmesi (boru, değişken,
+/// glob, komut ikamesi) **yapmaz**; sonuç doğrudan argv olarak kullanılır.
+///
+/// Desteklenen kaçışlar: tırnak dışında `\x` → `x`; çift tırnak içinde `\"`,
+/// `\\` ve `\$` kendilerini korur, diğer `\x` çifti olduğu gibi kalır. Tek
+/// tırnak içinde hiçbir kaçış işlenmez. Boş tırnak (`""` / `''`) boş argüman
+/// üretir. Dengesiz tırnak veya sondaki kaçış hata verir.
+pub fn split_command_line(input: &str) -> Result<Vec<String>, String> {
+    if input.contains('\0') {
+        return Err("Komut satırı NUL karakteri içeremez.".to_string());
+    }
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut in_token = false;
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            c if c.is_whitespace() => {
+                if in_token {
+                    tokens.push(std::mem::take(&mut current));
+                    in_token = false;
+                }
+            }
+            '\'' => {
+                in_token = true;
+                let mut closed = false;
+                for ch in chars.by_ref() {
+                    if ch == '\'' {
+                        closed = true;
+                        break;
+                    }
+                    current.push(ch);
+                }
+                if !closed {
+                    return Err("Komut satırında kapanmamış tek tırnak var.".to_string());
+                }
+            }
+            '"' => {
+                in_token = true;
+                let mut closed = false;
+                while let Some(ch) = chars.next() {
+                    match ch {
+                        '"' => {
+                            closed = true;
+                            break;
+                        }
+                        '\\' => match chars.peek().copied() {
+                            Some(esc @ ('"' | '\\' | '$')) => {
+                                chars.next();
+                                current.push(esc);
+                            }
+                            Some(_) => current.push('\\'),
+                            None => {
+                                return Err(
+                                    "Komut satırı çift tırnak içinde kaçışla bitiyor.".to_string()
+                                )
+                            }
+                        },
+                        other => current.push(other),
+                    }
+                }
+                if !closed {
+                    return Err("Komut satırında kapanmamış çift tırnak var.".to_string());
+                }
+            }
+            '\\' => match chars.next() {
+                Some(esc) => {
+                    in_token = true;
+                    current.push(esc);
+                }
+                None => return Err("Komut satırı kaçış karakteriyle bitiyor.".to_string()),
+            },
+            other => {
+                in_token = true;
+                current.push(other);
+            }
+        }
+    }
+    if in_token {
+        tokens.push(current);
+    }
+    Ok(tokens)
+}
+
 /// Üretim yürütücüsü: `systemd-run` sürecini devralınan stdio ile çalıştırır.
 pub fn run_argv(argv: &[String]) -> Result<i32, String> {
     if argv.is_empty() {
@@ -784,5 +869,36 @@ mod tests {
         )
         .is_err());
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn split_command_line_handles_quotes_escapes_and_rejects_unbalanced() {
+        assert_eq!(
+            split_command_line("  cs2 -novid   +fps_max 300 ").unwrap(),
+            vec!["cs2", "-novid", "+fps_max", "300"]
+        );
+        assert_eq!(
+            split_command_line(r#"/bin/sh -c "echo hello world" 'tek bosluk'"#).unwrap(),
+            vec!["/bin/sh", "-c", "echo hello world", "tek bosluk"]
+        );
+        assert_eq!(
+            split_command_line(r#"oyun --baslik="A B" bos\ luk "" ''"#).unwrap(),
+            vec!["oyun", "--baslik=A B", "bos luk", "", ""]
+        );
+        // Kabuk işleci yorumlanmaz; argv'de düz metin olarak kalır.
+        assert_eq!(
+            split_command_line("echo a | b").unwrap(),
+            vec!["echo", "a", "|", "b"]
+        );
+        // Çift tırnak içinde bilinmeyen kaçış korunur, \$ ve \" çözülür.
+        assert_eq!(
+            split_command_line(r#""a\nb" "x\"y" "p\$q""#).unwrap(),
+            vec![r"a\nb", "x\"y", "p$q"]
+        );
+        assert!(split_command_line("echo 'açık").is_err());
+        assert!(split_command_line("echo \"açık").is_err());
+        assert!(split_command_line("echo son\\").is_err());
+        assert!(split_command_line("echo \0x").is_err());
+        assert!(split_command_line("   ").unwrap().is_empty());
     }
 }

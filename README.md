@@ -5,7 +5,7 @@ aracının Rust portu. Orijinal Python/PySide6 **Abrek Optimizer v0.5.1** sürü
 davranışını ve sekme yapısını `eframe/egui` tabanlı Rust uygulaması ve ölçüm tabanlı
 `oyunmodu` komut satırı aracıyla sunar.
 
-- Sürüm: **0.5.1** (`Cargo.toml`)
+- Sürüm: **0.6.0** (`Cargo.toml`)
 - Lisans: GPL-3.0-or-later (`LICENSE`)
 - Platform: Linux (X11 veya Wayland)
 - Arayüz dili: Türkçe / İngilizce (uygulama içinden değiştirilebilir)
@@ -26,9 +26,13 @@ davranışını ve sekme yapısını `eframe/egui` tabanlı Rust uygulaması ve 
 - **Oyun Modu**: rekabetçi FPS önerileri, CPU governor/EPP/güç profili, swappiness/THP/
   max_map_count, TCP BBR + fq, AMD GPU seviyesi, AMD X3D, KWin tearing/latency, scx
   scheduler, servis yönetimi, profil ve snapshot işlemleri (kısmi geri yükleme, son
-  işlemi geri alma, önce/sonra farkı). **Sistem Analizi** alt sekmesi `oyunmodu`
-  0. aşama keşif raporunu (topoloji, SMT/P-E/X3D, GPU/IRQ, cgroup v2, sched_ext,
-  GameMode/MangoHud, CPU-GPU darboğaz ölçüm planı) salt okunur olarak gösterir.
+  işlemi geri alma, önce/sonra farkı). `oyunmodu` alt sekmeleri: **Sistem Analizi**
+  (0. aşama keşif raporu; topoloji, SMT/P-E/X3D, GPU/IRQ, cgroup v2, sched_ext,
+  GameMode/MangoHud, CPU-GPU darboğaz ölçüm planı), **Kıyaslama** (1. aşama turları,
+  koşu ekleme, doğrulamalı rapor, tek log analizi), **Gözlem** (4. aşama salt okunur
+  örnekleme), **Oturumlar** (2. aşama kayıtları ve onaylı root geri alma),
+  **CPU İzolasyonu** (5. aşama plan + geçici systemd kapsamı) ve **IRQ Yönlendirme**
+  (6. aşama plan + onaylı root uygulaması).
 - **Oyunlar**: 10 küratörlü oyun profili (`assets/games.json` olarak gömülü), Steam
   kütüphanesi taraması, oyun bazlı tweak/grafik ayarları, shader önbelleği analizi,
   başlatma seçenekleri oluşturucu ve doğrulayıcı.
@@ -307,6 +311,27 @@ oyunmodu irq uygula --cpular 8-11 --uygula -- ./oyun  # Komut boyunca uygula, ot
   dosyası yazılmaz. Paylaşımlı hatlarda diğer aygıtlar da etkilenebileceği için kazanç
   ölçülmeden iddia edilmez.
 
+### GUI panelleri (Oyun Modu alt sekmeleri)
+
+Aynı çekirdek API'ler `src/ui/oyunmodu_panels.rs` içindeki egui panelleriyle de
+kullanılabilir:
+
+- **Kıyaslama**: turları listeler, yeni tur başlatır, temel/aday koşusu ekler, ön veya
+  doğrulama raporunu üretir (metin/JSON, nihai karar ve gerekçeler) ve tek log analizi
+  yapar. Tur/rapor/analiz işleri arka plan iş parçacığındadır; arayüz bloklanmaz.
+- **Gözlem**: aralık, süre, etiket ve arşivleme seçenekleriyle salt okunur örnekleme;
+  `Durdur` iptali, ilerleme sayacı ve metin/JSON raporu. Sarmalanan komutla gözlem
+  yalnızca CLI'de (`oyunmodu olc -- <komut>`) desteklenir.
+- **Oturumlar**: oturum listesi/ayrıntısı, etkin durum ve değişiklikler; root geri alma
+  yalnızca onay kutusu işaretlenip `privops` çağrıldıktan sonra yapılır (geçmişe yazılır).
+- **CPU İzolasyonu**: CPU listesi ve komut satırı (tırnak/kaçış desteği, kabuk yok) ile
+  plan oluşturur; uygulanabilirse komutu geçici `systemd-run --user --scope` kapsamında
+  arka planda çalıştırır ve çıkış kodunu gösterir.
+- **IRQ Yönlendirme**: GPU veya belirli IRQ seçimiyle salt okunur plan; uygulama kartı
+  root uyarısını, hedef/seçili hat özetini ve geri alma komutunu gösterir. Uygulama
+  yalnızca onay kutusuyla yapılır, oturum kaydedilir ve `irq_affinity` işlemleri yazılır.
+  GUI'de komut sarmalanmadığı için değişiklikler oturum geri alınana kadar etkin kalır.
+
 ## Ayrıcalıklı İşlem Modeli (privhelper)
 
 UI, root gerektiren komutları doğrudan `sudo` ile çalıştırmaz. `src/core/privops.rs`
@@ -368,14 +393,14 @@ ortam değişkenleriyle izole edilebilir.
 | `core/update.py` | `core/update.rs` |
 | `core/gameopt/*` | `core/gameopt/*` (models, helpers, detect, commands, recommendations) |
 | `core/games/*` | `core/games/*` (models, library, cache, tweaks, launch) |
-| `ui/*` | `ui/main_window.rs`, `ui/theme.rs` (egui) |
+| `ui/*` | `ui/main_window.rs`, `ui/theme.rs`, `ui/oyunmodu_panels.rs` (egui) |
 | — (yeni) | `oyunmodu/` (`topology`, `irq`, `discover`, `bench`, `session`, `watchdog`, `monitor`, `isolate`, `irqroute`) + `bin/oyunmodu.rs` |
 | `privhelper.py` | `assets/privhelper.py` (Rust portu; `irq_affinity` geri alma işlemi eklendi) |
 
 ## Testler ve CI
 
 ```bash
-cargo test                    # birim testleri + uçtan uca CLI testleri
+cargo test                    # birim testleri + uçtan uca CLI testleri + gözetmen sinyal testi
 cargo clippy --all-targets -- -D warnings
 cargo fmt --all -- --check
 bash scripts/check.sh         # kabuk sözdizimi + fmt + clippy + test + Python testleri + CLI duman testi
@@ -396,8 +421,14 @@ bash scripts/check.sh         # kabuk sözdizimi + fmt + clippy + test + Python 
   tahrif edilmiş log dışlama ve doğrulama turu akışını; `session`/`irqroute` testleri
   oturum kaydı, sahipsiz tespiti, geri alma/geri yükleme kuyruğu, IRQ seçimi, paylaşımlı
   hat atlama, uygulama hatasında otomatik geri alma ve geri alma yürütücüsünü;
-  `watchdog` testleri `RestoreOnce` tekilliğini ve korumalı komut akışını; `monitor`
-  testleri örnek/özet/arşiv biçimini; `isolate` testleri CPU bölümleme, systemd sürüm
+  `watchdog` testleri `RestoreOnce` tekilliğini ve korumalı komut akışını; ayrıca
+  `tests/watchdog_signal.rs` (`harness = false`, tek iş parçacıklı yardımcı süreçle)
+  `SIGTERM`/`SIGINT`/`SIGHUP` sinyallerinde çocuğun sonlandığını, geri almanın tam bir
+  kez çalıştığını ve sarmalayıcının sinyalle/`128+sinyal` ile çıktığını doğrular;
+  `monitor`
+  testleri örnek/özet/arşiv biçimini; GUI panel testi gerçek pencere açmadan egui
+  `Context` ile beş paneli çizer, fikstür oturumu listeler, gözlem iş parçacığını
+  çalıştırıp arşivi geçici durum dizininde doğrular; `isolate` testleri CPU bölümleme, systemd sürüm
   ayrıştırma ve kapsam argv'sini geçici durum dizinlerinde (`ABREK_STATE_DIR`) sınar;
   testler sistem ayarı değiştirmez ve gerçek root çağırmaz.
 - `tests/test_privhelper.py`: `assets/privhelper.py` içindeki `irq_affinity` doğrulayıcı

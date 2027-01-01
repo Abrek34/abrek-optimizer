@@ -655,6 +655,278 @@ fn en_map() -> &'static HashMap<String, String> {
         m.insert("yok".to_string(), "none".to_string());
         m.insert("paket".to_string(), "packages".to_string());
         m.insert("çekirdek".to_string(), "kernel".to_string());
+        // Oyun Modu panelleri: oyunmodu 1., 2., 4., 5. ve 6. aşamalar
+        m.insert("Kıyaslama".to_string(), "Benchmark".to_string());
+        m.insert("Gözlem".to_string(), "Monitor".to_string());
+        m.insert("Oturumlar".to_string(), "Sessions".to_string());
+        m.insert("CPU İzolasyonu".to_string(), "CPU Isolation".to_string());
+        m.insert("IRQ Yönlendirme".to_string(), "IRQ Routing".to_string());
+        m.insert("örnek".to_string(), "samples".to_string());
+        m.insert("Çalışıyor...".to_string(), "Working...".to_string());
+        m.insert("temel".to_string(), "baseline".to_string());
+        m.insert("aday".to_string(), "candidate".to_string());
+        m.insert("etkin".to_string(), "active".to_string());
+        m.insert("geri alındı".to_string(), "restored".to_string());
+        m.insert("başarısız".to_string(), "failed".to_string());
+        m.insert(
+            "sahipsiz/çökük (geri alma bekliyor)".to_string(),
+            "orphaned/stale (restore pending)".to_string(),
+        );
+        m.insert(
+            "başarısız (geri alındı)".to_string(),
+            "failed (rolled back)".to_string(),
+        );
+        m.insert("bilinmiyor".to_string(), "unknown".to_string());
+        m.insert("DOĞRULANDI: kazanç".to_string(), "CONFIRMED: gain".to_string());
+        m.insert(
+            "DOĞRULANDI: gerileme".to_string(),
+            "CONFIRMED: regression".to_string(),
+        );
+        m.insert(
+            "belirsiz / doğrulanamadı".to_string(),
+            "ambiguous / not confirmed".to_string(),
+        );
+        m.insert(
+            "ön sonuç — doğrulama gerekli".to_string(),
+            "preliminary — verification required".to_string(),
+        );
+        m.insert("yetersiz veri".to_string(), "insufficient data".to_string());
+
+        // 1. aşama — kıyaslama paneli
+        m.insert("Kıyaslama (1. aşama)".to_string(), "Benchmark (stage 1)".to_string());
+        m.insert(
+            "En az 7 dönüşümlü temel + 7 aday koşusu gerekir. Ön rapor kazanç iddiası değildir; nihai sonuç için aynı meta ile ayrı doğrulama turu şarttır. %0,1 low yalnızca bilgidir.".to_string(),
+            "At least 7 alternating baseline + 7 candidate runs are required. A preliminary report is not a gain claim; a separate verification round with the same metadata is required for a final result. 0.1% low is informational only.".to_string(),
+        );
+        m.insert("Tur listesi yenilendi".to_string(), "Round list refreshed".to_string());
+        m.insert(
+            "Hiçbir sistem ayarı değiştirilmez; yalnızca log ve meta arşivlenir.".to_string(),
+            "No system setting is changed; only logs and metadata are archived.".to_string(),
+        );
+        m.insert("Turlar".to_string(), "Rounds".to_string());
+        m.insert(
+            "Kayıtlı tur yok. Aşağıdan yeni bir tur başlatın.".to_string(),
+            "No recorded rounds. Start a new round below.".to_string(),
+        );
+        m.insert(
+            "Bu turda henüz koşu yok.".to_string(),
+            "No runs in this round yet.".to_string(),
+        );
+        m.insert("Koşu".to_string(), "Run".to_string());
+        m.insert("Faz".to_string(), "Phase".to_string());
+        m.insert("Örnek".to_string(), "Samples".to_string());
+        m.insert("Uyarılar".to_string(), "Warnings".to_string());
+        m.insert(
+            "Bu turun koşularını yenile".to_string(),
+            "Refresh this round's runs".to_string(),
+        );
+        m.insert("Koşu listesi yenilendi".to_string(), "Run list refreshed".to_string());
+        m.insert("Yeni tur başlat".to_string(), "Start a new round".to_string());
+        m.insert(
+            "Tur adı (ASCII; ör. cs2-ana)".to_string(),
+            "Round name (ASCII; e.g. cs2-main)".to_string(),
+        );
+        m.insert("Oyun".to_string(), "Game".to_string());
+        m.insert("Steam AppID (isteğe bağlı)".to_string(), "Steam AppID (optional)".to_string());
+        m.insert("Sahne".to_string(), "Scene".to_string());
+        m.insert("Ayarlar açıklaması".to_string(), "Settings description".to_string());
+        m.insert("Çözünürlük (isteğe bağlı)".to_string(), "Resolution (optional)".to_string());
+        m.insert(
+            "Ek sürümler (her satırda anahtar=değer)".to_string(),
+            "Extra versions (key=value per line)".to_string(),
+        );
+        m.insert(
+            "Log aralığı (ms; 0 = kare modu)".to_string(),
+            "Log interval (ms; 0 = frame mode)".to_string(),
+        );
+        m.insert(
+            "Log süresi (s, isteğe bağlı)".to_string(),
+            "Log duration (s, optional)".to_string(),
+        );
+        m.insert("Isınma kesimi (s)".to_string(), "Warmup cut (s)".to_string());
+        m.insert("Anlamlılık eşiği (%)".to_string(), "Significance threshold (%)".to_string());
+        m.insert("Not (isteğe bağlı)".to_string(), "Note (optional)".to_string());
+        m.insert("Tur başlat".to_string(), "Start round".to_string());
+        m.insert(
+            "Sürümler, çekirdek/OS/MangoHud sürümleriyle birlikte otomatik kaydedilir.".to_string(),
+            "Versions are saved automatically together with kernel/OS/MangoHud versions.".to_string(),
+        );
+        m.insert("Koşu ekle".to_string(), "Add run".to_string());
+        m.insert("Seçili tur".to_string(), "Selected round".to_string());
+        m.insert("Faz:".to_string(), "Phase:".to_string());
+        m.insert("Temel (baseline)".to_string(), "Baseline".to_string());
+        m.insert("Aday (candidate)".to_string(), "Candidate".to_string());
+        m.insert("MangoHud CSV yolu:".to_string(), "MangoHud CSV path:".to_string());
+        m.insert("Rapor ve doğrulama".to_string(), "Report and verification".to_string());
+        m.insert("Birincil tur:".to_string(), "Primary round:".to_string());
+        m.insert("seçilmedi".to_string(), "not selected".to_string());
+        m.insert("Doğrulama turu:".to_string(), "Verification round:".to_string());
+        m.insert("Doğrulama yok".to_string(), "No verification".to_string());
+        m.insert("Rapor oluştur".to_string(), "Build report".to_string());
+        m.insert(
+            "Doğrulama turu aynı meta ile başlatılmış ve baseline'ı yeniden ölçülmüş olmalıdır.".to_string(),
+            "The verification round must be started with the same metadata and re-measure the baseline.".to_string(),
+        );
+        m.insert("Nihai sonuç".to_string(), "Final decision".to_string());
+        m.insert("Gerekçeler:".to_string(), "Reasons:".to_string());
+        m.insert("JSON görünümü".to_string(), "JSON view".to_string());
+        m.insert(
+            "Rapor henüz oluşturulmadı.".to_string(),
+            "Report has not been built yet.".to_string(),
+        );
+        m.insert("Tek log analizi".to_string(), "Single log analysis".to_string());
+        m.insert("Isınma (s):".to_string(), "Warmup (s):".to_string());
+        m.insert("Log aralığı (ms):".to_string(), "Log interval (ms):".to_string());
+        m.insert("Analiz et".to_string(), "Analyze".to_string());
+        m.insert("Tur değişti; raporu yeniden oluşturun.".to_string(), "The round changed; rebuild the report.".to_string());
+        m.insert("Rapor hazır".to_string(), "Report ready".to_string());
+        m.insert("Analiz tamam".to_string(), "Analysis complete".to_string());
+        m.insert("Önce bir tur seçin veya başlatın.".to_string(), "Select or start a round first.".to_string());
+        m.insert("MangoHud CSV yolu gerekli.".to_string(), "MangoHud CSV path is required.".to_string());
+        m.insert("Önce bir tur seçin.".to_string(), "Select a round first.".to_string());
+        m.insert("Tur başlatılıyor...".to_string(), "Starting round...".to_string());
+        m.insert("Koşu ekleniyor...".to_string(), "Adding run...".to_string());
+        m.insert("Rapor hesaplanıyor...".to_string(), "Computing report...".to_string());
+        m.insert("Log analiz ediliyor...".to_string(), "Analyzing log...".to_string());
+
+        // 2. aşama — oturumlar paneli
+        m.insert("Oturumlar (2. aşama)".to_string(), "Sessions (stage 2)".to_string());
+        m.insert(
+            "Geçici değişikliklerin eski değerleri burada saklanır. Sahipsiz (stale) oturumlar çökmüş bir süreçten kalmış olabilir; geri alma root yetkisiyle eski değerleri yazar.".to_string(),
+            "Old values of temporary changes are stored here. Orphaned (stale) sessions may be left by a crashed process; rollback writes the old values with root privileges.".to_string(),
+        );
+        m.insert("Oturum listesi yenilendi".to_string(), "Session list refreshed".to_string());
+        m.insert("Kayıtlı oturum yok.".to_string(), "No recorded sessions.".to_string());
+        m.insert("Oturum ayrıntıları".to_string(), "Session details".to_string());
+        m.insert("Oturum seçin.".to_string(), "Select a session.".to_string());
+        m.insert("Önce bir oturum seçin.".to_string(), "Select a session first.".to_string());
+        m.insert("Oluşturma".to_string(), "Created".to_string());
+        m.insert("Güncelleme".to_string(), "Updated".to_string());
+        m.insert("Kapanış".to_string(), "Closed".to_string());
+        m.insert("Değişiklikler".to_string(), "Changes".to_string());
+        m.insert("Geri yazılacak eski değerler".to_string(), "Old values to restore".to_string());
+        m.insert(
+            "Geri alma işlemleri (JSON, root yardımcısına gidecek):".to_string(),
+            "Restore operations (JSON, sent to root helper):".to_string(),
+        );
+        m.insert("Notlar".to_string(), "Notes".to_string());
+        m.insert(
+            "Bu işlem root yetkisiyle eski değerleri (ör. /proc/irq/<N>/smp_affinity_list) geri yazar; kalıcı ayar bırakmaz.".to_string(),
+            "This operation restores old values (e.g. /proc/irq/<N>/smp_affinity_list) with root privileges; it leaves no permanent setting.".to_string(),
+        );
+        m.insert(
+            "Oturum sahibi süreç hâlâ çalışıyor; geri alma bu sürecin kullandığı geçici değişiklikleri şimdi geri yazar.".to_string(),
+            "The session owner process is still running; rollback restores the temporary changes used by this process now.".to_string(),
+        );
+        m.insert(
+            "Geri alma planını okudum; root işlemini onaylıyorum.".to_string(),
+            "I have read the restore plan; I approve the root operation.".to_string(),
+        );
+        m.insert("Seçili oturumu geri al (root)".to_string(), "Restore selected session (root)".to_string());
+        m.insert("Bu oturum zaten geri alınmış.".to_string(), "This session has already been restored.".to_string());
+        m.insert(
+            "Bu oturum başarısız kapatılmış; geri alınacak değişiklik yok.".to_string(),
+            "This session was closed as failed; there is nothing to restore.".to_string(),
+        );
+
+        // 4. aşama — gözlem paneli
+        m.insert("Gözlem (4. aşama)".to_string(), "Monitor (stage 4)".to_string());
+        m.insert(
+            "CPU, PSI, bellek, IRQ, frekans ve sıcaklık örnekleri salt okunur toplanır; hiçbir ayar değiştirilmez, root gerekmez.".to_string(),
+            "CPU, PSI, memory, IRQ, frequency and temperature samples are collected read-only; no setting is changed and root is not required.".to_string(),
+        );
+        m.insert("Örnekleme aralığı (ms):".to_string(), "Sampling interval (ms):".to_string());
+        m.insert("Süre (s):".to_string(), "Duration (s):".to_string());
+        m.insert("Etiket (isteğe bağlı):".to_string(), "Label (optional):".to_string());
+        m.insert("Raporu arşivle".to_string(), "Archive report".to_string());
+        m.insert("Başlat".to_string(), "Start".to_string());
+        m.insert("Durduruluyor".to_string(), "Stopping".to_string());
+        m.insert(
+            "Sarmalanan komutla gözlem için CLI: oyunmodu olc -- <komut>".to_string(),
+            "For observation with a wrapped command use CLI: oyunmodu olc -- <command>".to_string(),
+        );
+        m.insert("Gözlem raporu yok.".to_string(), "No observation report.".to_string());
+        m.insert("Örnekleme aralığı sayı değil:".to_string(), "Sampling interval is not a number:".to_string());
+        m.insert("Gözlem süresi sayı değil:".to_string(), "Observation duration is not a number:".to_string());
+        m.insert("Gözlem başladı".to_string(), "Observation started".to_string());
+        m.insert("Arşiv".to_string(), "Archive".to_string());
+        m.insert("Gözlem durduruldu".to_string(), "Observation stopped".to_string());
+        m.insert("Gözlem tamamlandı".to_string(), "Observation completed".to_string());
+        m.insert("Arşiv kaydedilemedi".to_string(), "Archive could not be saved".to_string());
+
+        // 5. aşama — CPU izolasyonu paneli
+        m.insert("CPU İzolasyonu (5. aşama)".to_string(), "CPU Isolation (stage 5)".to_string());
+        m.insert(
+            "Oyun ayrılmış CPU'larda geçici bir systemd kapsamında çalışır. Root kullanılmaz, kalıcı ayar yazılmaz, gerçek zamanlı (RT) öncelik verilmez.".to_string(),
+            "The game runs in a temporary systemd scope on dedicated CPUs. Root is not used, no permanent setting is written, and no real-time (RT) priority is applied.".to_string(),
+        );
+        m.insert("Oyun CPU listesi (boş = otomatik):".to_string(), "Game CPU list (empty = automatic):".to_string());
+        m.insert(
+            "Komut satırı (tırnaklı argümanlar; kabuk yok):".to_string(),
+            "Command line (quoted arguments; no shell):".to_string(),
+        );
+        m.insert("Plan oluştur".to_string(), "Build plan".to_string());
+        m.insert("İzole çalıştır".to_string(), "Run isolated".to_string());
+        m.insert("Komut çalışıyor...".to_string(), "Command is running...".to_string());
+        m.insert(
+            "Komut normal kullanıcı olarak çalışır; systemd-run kapsamı komut bitince kalkar. Çıktıyı terminalde görmek için CLI kullanın.".to_string(),
+            "The command runs as a normal user; the systemd-run scope disappears when it exits. Use the CLI to see output in a terminal.".to_string(),
+        );
+        m.insert("Çalıştırılacak komut gerekli.".to_string(), "A command to run is required.".to_string());
+        m.insert("Plan hazır".to_string(), "Plan ready".to_string());
+        m.insert("oyun CPU'ları".to_string(), "game CPUs".to_string());
+        m.insert(
+            "İzolasyon planı bu sistemde uygulanamaz.".to_string(),
+            "The isolation plan cannot be applied on this system.".to_string(),
+        );
+        m.insert("Önce plan oluşturun.".to_string(), "Build a plan first.".to_string());
+        m.insert("İzole komut çalışıyor".to_string(), "Isolated command is running".to_string());
+        m.insert(
+            "İzole komut tamamlandı, çıkış kodu".to_string(),
+            "Isolated command finished, exit code".to_string(),
+        );
+
+        // 6. aşama — IRQ yönlendirme paneli
+        m.insert("IRQ Yönlendirme (6. aşama)".to_string(), "IRQ Routing (stage 6)".to_string());
+        m.insert(
+            "Plan salt okunurdur. Uygulama yalnızca açık onayla ve root yardımcısı üzerinden /proc/irq/<N>/smp_affinity_list dosyalarına yazılır; kalıcı ayar yapılmaz.".to_string(),
+            "The plan is read-only. Application writes to /proc/irq/<N>/smp_affinity_list files only with explicit confirmation and via the root helper; no permanent setting is made.".to_string(),
+        );
+        m.insert("Hedef CPU listesi (ör. 8-11):".to_string(), "Target CPU list (e.g. 8-11):".to_string());
+        m.insert("Seçim:".to_string(), "Selection:".to_string());
+        m.insert("GPU IRQ hatları".to_string(), "GPU IRQ lines".to_string());
+        m.insert("Belirli IRQ numaraları".to_string(), "Specific IRQ numbers".to_string());
+        m.insert(
+            "IRQ numaraları (virgül/boşlukla):".to_string(),
+            "IRQ numbers (comma/space separated):".to_string(),
+        );
+        m.insert(
+            "Paylaşımlı hatları da dahil et (diğer aygıtları etkileyebilir)".to_string(),
+            "Include shared lines (may affect other devices)".to_string(),
+        );
+        m.insert("Uygulama (root)".to_string(), "Apply (root)".to_string());
+        m.insert(
+            "Dikkat: Uygulama root yetkisiyle /proc/irq/<N>/smp_affinity_list dosyalarını geçici olarak değiştirir. Eski CPU listeleri oturum kaydına yazılır; kalıcı ayar yapılmaz. GUI'de sarmalanan komut olmadığından değişiklikler siz geri alana kadar etkin kalır. Geri alma: Oturumlar sekmesi veya `oyunmodu geri-al --oturum <ID> --uygula`.".to_string(),
+            "Warning: Applying temporarily changes /proc/irq/<N>/smp_affinity_list files with root privileges. Old CPU lists are saved to a session record; no permanent setting is made. Because no command is wrapped in the GUI, changes remain active until you restore them. Rollback: Sessions tab or `oyunmodu geri-al --oturum <ID> --uygula`.".to_string(),
+        );
+        m.insert("Hedef CPU'lar".to_string(), "Target CPUs".to_string());
+        m.insert("Seçili hat".to_string(), "Selected lines".to_string());
+        m.insert(
+            "Planı ve geri alma adımını okudum; root işlemini onaylıyorum.".to_string(),
+            "I have read the plan and rollback step; I approve the root operation.".to_string(),
+        );
+        m.insert(
+            "IRQ değişikliklerini uygula (root)".to_string(),
+            "Apply IRQ changes (root)".to_string(),
+        );
+        m.insert(
+            "Seçili IRQ hattı yok; uygulanacak değişiklik bulunmuyor.".to_string(),
+            "No IRQ line is selected; there is no change to apply.".to_string(),
+        );
+        m.insert("hat seçildi".to_string(), "lines selected".to_string());
+        m.insert("hat uygulandı".to_string(), "lines applied".to_string());
+        m.insert("oturum".to_string(), "session".to_string());
+        m.insert("Geri alma".to_string(), "Rollback".to_string());
         m
     })
 }

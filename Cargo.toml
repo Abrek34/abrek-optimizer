@@ -1,6 +1,6 @@
 [package]
 name = "abrek-optimizer"
-version = "0.5.1"
+version = "0.6.0"
 edition = "2021"
 default-run = "abrek-optimizer"
 description = "Linux için kaldırma, sistem temizleme ve performans aracı (Rust port)"
@@ -20,6 +20,10 @@ regex = "1"
 ureq = { version = "2", features = ["json"] }
 log = "0.4"
 env_logger = "0.11"
+
+[[test]]
+name = "watchdog_signal"
+harness = false
 
 [profile.release]
 opt-level = 2

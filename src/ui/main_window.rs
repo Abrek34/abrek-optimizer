@@ -10,6 +10,7 @@ use crate::core::{
 };
 use crate::i18n;
 use crate::oyunmodu;
+use crate::ui::oyunmodu_panels::OyunmoduPanels;
 use crate::ui::theme;
 
 type UpdateCheckResult = Result<(Option<update::UpdateInfo>, update::UpdateInfo), String>;
@@ -36,6 +37,11 @@ enum GameSubTab {
     ToolsServices,
     ProfilesSnapshots,
     Discovery,
+    Benchmark,
+    Monitor,
+    Sessions,
+    Isolation,
+    Irq,
 }
 
 pub fn run() -> eframe::Result<()> {
@@ -154,6 +160,8 @@ struct App {
 
     // oyunmodu 0. aşama keşif raporu (salt okunur)
     discovery_report: Option<oyunmodu::discover::DiscoveryReport>,
+    // oyunmodu 1., 2., 4., 5. ve 6. aşama panelleri
+    oyunmodu_panels: OyunmoduPanels,
 }
 
 impl App {
@@ -244,6 +252,7 @@ impl App {
             service_statuses,
             service_checked: vec![false; sc],
             discovery_report: None,
+            oyunmodu_panels: OyunmoduPanels::new(),
         };
         app.refresh_health();
         app.refresh_game_status();
@@ -702,6 +711,7 @@ fn set_app_autostart(enabled: bool) -> Result<(), String> {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_update();
+        self.oyunmodu_panels.poll(&mut self.status_msg);
 
         if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::K)) {
             self.show_search = !self.show_search;
@@ -993,6 +1003,9 @@ impl eframe::App for App {
         }
         if self.update_rx.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
+        if self.oyunmodu_panels.is_busy() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
     }
 }
@@ -1639,6 +1652,11 @@ impl App {
                 (GameSubTab::ToolsServices, "Araçlar & Servisler"),
                 (GameSubTab::ProfilesSnapshots, "Profiller & Snapshot"),
                 (GameSubTab::Discovery, "Sistem Analizi"),
+                (GameSubTab::Benchmark, "Kıyaslama"),
+                (GameSubTab::Monitor, "Gözlem"),
+                (GameSubTab::Sessions, "Oturumlar"),
+                (GameSubTab::Isolation, "CPU İzolasyonu"),
+                (GameSubTab::Irq, "IRQ Yönlendirme"),
             ];
             for (t, label) in subs {
                 if ui
@@ -1997,6 +2015,26 @@ impl App {
             }
             GameSubTab::ProfilesSnapshots => self.ui_profiles_snapshots(ui),
             GameSubTab::Discovery => self.ui_discovery(ui),
+            GameSubTab::Benchmark => {
+                let status = &mut self.status_msg;
+                self.oyunmodu_panels.ui_benchmark(ui, status);
+            }
+            GameSubTab::Monitor => {
+                let status = &mut self.status_msg;
+                self.oyunmodu_panels.ui_monitor(ui, status);
+            }
+            GameSubTab::Sessions => {
+                let status = &mut self.status_msg;
+                self.oyunmodu_panels.ui_sessions(ui, status);
+            }
+            GameSubTab::Isolation => {
+                let status = &mut self.status_msg;
+                self.oyunmodu_panels.ui_isolation(ui, status);
+            }
+            GameSubTab::Irq => {
+                let status = &mut self.status_msg;
+                self.oyunmodu_panels.ui_irq(ui, status);
+            }
         }
     }
 
