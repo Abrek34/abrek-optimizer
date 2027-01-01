@@ -1,7 +1,7 @@
 use std::env;
 use std::process::ExitCode;
 
-use abrek_optimizer::{core, i18n, ui};
+use abrek_optimizer::{core, i18n, oyunmodu, ui};
 
 pub mod abrek_optimizer_meta {
     pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -144,6 +144,12 @@ fn main() -> ExitCode {
         run_cli_check_update()
     } else if args.iter().any(|a| a == "--recover") {
         run_cli_recover()
+    } else if let Some(pos) = args.iter().position(|a| a == "--session-watchdog") {
+        let parent_pid = args
+            .get(pos + 1)
+            .and_then(|s| s.parse::<u32>().ok())
+            .unwrap_or(0);
+        oyunmodu::supervisor::run_parent_watchdog_process(parent_pid)
     } else if args.iter().any(|a| a == "--help" || a == "-h") {
         print_help();
         0

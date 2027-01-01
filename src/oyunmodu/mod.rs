@@ -37,5 +37,6 @@ pub mod isolate;
 pub mod monitor;
 pub mod procrun;
 pub mod session;
+pub mod supervisor;
 pub mod topology;
 pub mod watchdog;

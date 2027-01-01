@@ -1,5 +1,49 @@
 # Değişiklik Günlüğü
 
+## [0.6.2] — Arka plan işleri, dışa aktarma, süreç dışı gözetmen ve İngilizce durum mesajları (2027-01-01)
+
+### Eklenenler
+
+- **Süreç dışı oturum gözetmeni** (`src/oyunmodu/supervisor.rs`, `src/main.rs`):
+  GUI açılışta kendisini izleyen ayrı oturumlu bir `--session-watchdog <pid>`
+  yardımcı süreci başlatır. GUI `SIGKILL` ile öldürülür veya çökerse yardımcı süreç
+  sahipsiz (`stale`) IRQ oturumlarını `restore_session_with` ve `privops` üzerinden
+  kayıtlı eski değerlerine geri almaya çalışır. Başarısız geri alma oturumu etkin
+  bırakır, hata notu düşer ve `abrek.log`'a yazar; Oturumlar sekmesinden veya
+  `oyunmodu geri-al --oturum <kimlik> --uygula` ile tekrar denenebilir. PID'siz elle
+  açılmış oturumlara ve etkin oturumlara dokunulmaz.
+- **Ana pencerede tek yuvalı arka plan işleri** (`src/ui/bg.rs`, `src/ui/bg_ops.rs`):
+  paket kaldırma, bağımlılık sorgusu (`why depends`), otomatik kaldırma, paket
+  önbelleği temizliği, servis aç/kapat, güç profili, profil uygulama, oyun tweak'leri,
+  öneriler, temizlik, snapshot geri yükleme, son işlemi geri alma ve tüm root
+  işlemleri arka plan iş parçacığında çalışır. Aynı anda tek iş çalışır; alt çubukta
+  etiket + süre gösterilir, iş sürerken kapatma isteği `CancelClose` ile ertelenir.
+  Sonuçlar `poll_bg` → `apply_bg_outcome` ile ana iş parçacığında uygulanır.
+- **Dışa aktarma**: Sistem Analizi raporu (`open_discovery_export`, `sistem-analizi.<uzantı>`)
+  ve tek log analizi (`analyze_stats`, `<log>-analiz.<uzantı>`) metin/JSON görünümüyle
+  `Raporu dışa aktar...` penceresinden kaydedilebilir.
+- **Dosya seçici açma kipinde manuel giriş**: `Dosya adı veya yolu:` alanı ve `Seç`
+  düğmesi/Enter; göreli ad, mutlak yol, `~/` genişletme, dizine geçme, CSV filtresi,
+  bulunamayan dosya ve dizin hataları.
+- **İngilizce modda dinamik durum mesajları**: `i18n::tr_with` yer tutucu desteğiyle ana
+  pencere ve oyunmodu panellerindeki durum, ilerleme, geçmiş açıklaması ve hata
+  mesajları çevrilir; geçmişteki kanonik Türkçe işlem adları korunur. Sözlüğe bu
+  sürümde kullanılan tüm anahtarlar eklendi.
+
+### Testler
+
+- `supervisor` testleri sahipsiz oturumların seçilip geri alınmasını, etkin/elle
+  oturumların korunmasını, başarısız geri almanın oturumu etkin bırakıp tekrar
+  denenebilmesini doğrular.
+- `main_window` testleri `BgOutcome` alanlarının uygulanmasını, yanlış boyut listesinin
+  yok sayılmasını, ikinci arka plan işinin reddedilmesini ve sonuçların `poll_bg` ile
+  uygulanmasını; `i18n` testi İngilizce sözlük çevirisi ve yer tutucu doldurmayı;
+  `oyunmodu_panels` testleri Sistem Analizi dışa aktarma penceresini ve tek log analizi
+  metin/JSON + dışa aktarma akışını; `file_dialog` testleri açma kipinde ad/yol/`~/`
+  çözümleme ve dizine geçmeyi sınar.
+- Arka plan `bg_ops` testleri adım sırası, ilk hatada durma + geri alma, snapshot
+  zorunluluğu, servis hatalarında devam etme ve temizlik sonuçlarını kapsar.
+
 ## [0.6.1] — GUI komut sarmalama, canlı çıktı, dosya seçici ve kapatma koruması (2027-01-01)
 
 ### Eklenenler

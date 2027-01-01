@@ -1178,6 +1178,191 @@ fn en_map() -> &'static HashMap<String, String> {
             "İzole komut durduruldu".to_string(),
             "Isolated command stopped".to_string(),
         );
+        m.insert("Abrek sysctl ayarlarını geri al".to_string(), "Restore Abrek sysctl settings".to_string());
+        m.insert("Arka plan işi başlatılamadı: {e}".to_string(), "Could not start background job: {e}".to_string());
+        m.insert("Arka plan işi beklenmedik şekilde sona erdi".to_string(), "Background job ended unexpectedly".to_string());
+        m.insert("Arka plan işlemi sürüyor; kapatmadan önce tamamlanmasını bekleyin.".to_string(), "A background job is running; wait for it to finish before closing.".to_string());
+        m.insert("Ağ: ↓ {down}/s  ↑ {up}/s | Disk I/O: R {read}/s  W {write}/s".to_string(), "Network: ↓ {down}/s  ↑ {up}/s | Disk I/O: R {read}/s  W {write}/s".to_string());
+        m.insert("BBR + fq etkinleştir".to_string(), "Enable BBR + fq".to_string());
+        m.insert("Bazı servisler güncellenemedi".to_string(), "Some services could not be updated".to_string());
+        m.insert("Bağlantıyı kopyala".to_string(), "Copy link".to_string());
+        m.insert("Bağımlılıklar sorgulanıyor...".to_string(), "Querying dependencies...".to_string());
+        m.insert("Başka bir arka plan işlemi sürüyor.".to_string(), "Another background job is running.".to_string());
+        m.insert("Başlatma Seçeneği Oluşturucu".to_string(), "Launch Option Builder".to_string());
+        m.insert("Bilinen Sorunlar".to_string(), "Known Issues".to_string());
+        m.insert("Bir dosyaya tıklayın veya yukarıya ad/yol yazın.".to_string(), "Click a file or type a name/path above.".to_string());
+        m.insert("Boyut: {size}".to_string(), "Size: {size}".to_string());
+        m.insert("Bu dosya CSV değil (tüm dosyaları göstermek için kutuyu işaretleyin).".to_string(), "This file is not a CSV (check the box to show all files).".to_string());
+        m.insert("DEĞİŞKEN".to_string(), "VARIABLE".to_string());
+        m.insert("Doctor tamamlandı".to_string(), "Doctor completed".to_string());
+        m.insert("Dosya adı veya yolu:".to_string(), "File name or path:".to_string());
+        m.insert("Dosya bulunamadı".to_string(), "File not found".to_string());
+        m.insert("Dosya kaydedilemedi".to_string(), "Could not save file".to_string());
+        m.insert("Dosya yazılamadı".to_string(), "Could not write file".to_string());
+        m.insert("Doğrula".to_string(), "Validate".to_string());
+        m.insert("Ekle".to_string(), "Add".to_string());
+        m.insert("Eksik tweak'leri uygula".to_string(), "Apply missing tweaks".to_string());
+        m.insert("Etiketler: {tags}".to_string(), "Tags: {tags}".to_string());
+        m.insert("FPS Logları (MangoHud)".to_string(), "FPS Logs (MangoHud)".to_string());
+        m.insert("Fark".to_string(), "Diff".to_string());
+        m.insert("Fark yok (sistem snapshot ile aynı).".to_string(), "No differences (system matches the snapshot).".to_string());
+        m.insert("Farkı gör".to_string(), "View diff".to_string());
+        m.insert("Geri alma başarısız".to_string(), "Rollback failed".to_string());
+        m.insert("Geri alma tamamlanamadı".to_string(), "Rollback could not be completed".to_string());
+        m.insert("Geri alınacak işlem yok.".to_string(), "No operation to roll back.".to_string());
+        m.insert("Geri alındı".to_string(), "Rolled back".to_string());
+        m.insert("Geri alınıyor...".to_string(), "Rolling back...".to_string());
+        m.insert("Geri yükleme hatası".to_string(), "Restore error".to_string());
+        m.insert("Geri yükleniyor...".to_string(), "Restoring...".to_string());
+        m.insert("Geçersiz hedef dosya adı.".to_string(), "Invalid target file name.".to_string());
+        m.insert("Güç profili uygulanıyor...".to_string(), "Applying power profile...".to_string());
+        m.insert("Güç profili: performance".to_string(), "Power profile: performance".to_string());
+        m.insert("Hazır seçenekler:".to_string(), "Presets:".to_string());
+        m.insert("Hedef bir dizin; dosya adı seçin.".to_string(), "Target is a directory; choose a file name.".to_string());
+        m.insert("Hedef dizin bulunamadı.".to_string(), "Target directory not found.".to_string());
+        m.insert("Hedef dosya zaten var; üzerine yazmak için onaylayın.".to_string(), "Target file already exists; confirm to overwrite.".to_string());
+        m.insert("Henüz trend örneği yok.".to_string(), "No trend samples yet.".to_string());
+        m.insert("KWin AllowTearing Aç".to_string(), "Enable KWin AllowTearing".to_string());
+        m.insert("Kaldırılacak yetim paket yok.".to_string(), "No orphan packages to remove.".to_string());
+        m.insert("Kaydı temizle".to_string(), "Clear history".to_string());
+        m.insert("MangoHud CSV logu bulunamadı (MANGOHUD_LOG_DIR veya ~/MangoHud).".to_string(), "No MangoHud CSV logs found (MANGOHUD_LOG_DIR or ~/MangoHud).".to_string());
+        m.insert("Ortam dosyası: {path}".to_string(), "Environment file: {path}".to_string());
+        m.insert("Ortam:".to_string(), "Environment:".to_string());
+        m.insert("Otomatik Snapshot".to_string(), "Automatic Snapshot".to_string());
+        m.insert("Otomatik güncelleme denetimini etkinleştir (günde en fazla 1 kez, GitHub API)".to_string(), "Enable automatic update check (at most once a day, GitHub API)".to_string());
+        m.insert("Oturum açılışında Abrek Optimizer'ı başlat".to_string(), "Start Abrek Optimizer on login".to_string());
+        m.insert("Oyun tweak'leri uygulanıyor...".to_string(), "Applying game tweaks...".to_string());
+        m.insert("Paket önbelleği temizleniyor...".to_string(), "Cleaning package cache...".to_string());
+        m.insert("Paketler kaldırılıyor...".to_string(), "Removing packages...".to_string());
+        m.insert("PipeWire RT önceliği".to_string(), "PipeWire RT priority".to_string());
+        m.insert("Profil kaydedildi".to_string(), "Profile saved".to_string());
+        m.insert("Profil uygulanamadı".to_string(), "Profile could not be applied".to_string());
+        m.insert("Profil uygulandı".to_string(), "Profile applied".to_string());
+        m.insert("Profil uygulanıyor...".to_string(), "Applying profile...".to_string());
+        m.insert("Proton Notları".to_string(), "Proton Notes".to_string());
+        m.insert("Rust/egui port — orijinal Python/PySide6 projesinden taşınmıştır.".to_string(), "Rust/egui port — ported from the original Python/PySide6 project.".to_string());
+        m.insert("Sağlık Trendi".to_string(), "Health Trend".to_string());
+        m.insert("Servisler açılıyor...".to_string(), "Starting services...".to_string());
+        m.insert("Servisler güncellendi".to_string(), "Services updated".to_string());
+        m.insert("Servisler kapatılıyor...".to_string(), "Stopping services...".to_string());
+        m.insert("Seç".to_string(), "Select".to_string());
+        m.insert("Seçili servis yok.".to_string(), "No service selected.".to_string());
+        m.insert("Seçimi temizle".to_string(), "Clear selection".to_string());
+        m.insert("Shader cache ortamı kurulu ✓".to_string(), "Shader cache environment is configured ✓".to_string());
+        m.insert("Shader cache ortamını uygula".to_string(), "Apply shader cache environment".to_string());
+        m.insert("Shader cache temizle".to_string(), "Clear shader cache".to_string());
+        m.insert("Sistem durumu henüz okunmadı.".to_string(), "System status has not been read yet.".to_string());
+        m.insert("Snapshot alınamadı: {e}".to_string(), "Could not take snapshot: {e}".to_string());
+        m.insert("Snapshot geri yüklendi".to_string(), "Snapshot restored".to_string());
+        m.insert("Snapshot silindi: {name}".to_string(), "Snapshot deleted: {name}".to_string());
+        m.insert("Snapshot Özeti".to_string(), "Snapshot Summary".to_string());
+        m.insert("Son işlem geri alındı".to_string(), "Last operation rolled back".to_string());
+        m.insert("Son işlem: {desc} ({time})".to_string(), "Last operation: {desc} ({time})".to_string());
+        m.insert("Son işlemin snapshot'ı bulunamadı.".to_string(), "Snapshot for the last operation was not found.".to_string());
+        m.insert("Son skor: {score} • {n} örnek (saatlik kayıt)".to_string(), "Last score: {score} • {n} samples (hourly records)".to_string());
+        m.insert("Steam'de Aç".to_string(), "Open in Steam".to_string());
+        m.insert("Temizlik yapılıyor...".to_string(), "Cleaning...".to_string());
+        m.insert("Tweak hatası".to_string(), "Tweak error".to_string());
+        m.insert("Tweak uygulanamadı, geri alındı".to_string(), "Tweak could not be applied, rolled back".to_string());
+        m.insert("Tümünü Geri Yükle".to_string(), "Restore All".to_string());
+        m.insert("VRAM".to_string(), "VRAM".to_string());
+        m.insert("Yeni sürüm: {version} ({tag})".to_string(), "New version: {version} ({tag})".to_string());
+        m.insert("Yeniden hesapla".to_string(), "Recalculate".to_string());
+        m.insert("Yetim paketler kaldırılıyor...".to_string(), "Removing orphan packages...".to_string());
+        m.insert("Yetim paketler temizlendi".to_string(), "Orphan packages cleaned".to_string());
+        m.insert("Yük".to_string(), "Load".to_string());
+        m.insert("adım".to_string(), "step".to_string());
+        m.insert("ayrıcalıklı yardımcı başarısız (çıkış kodu {code})".to_string(), "privileged helper failed (exit code {code})".to_string());
+        m.insert("değer".to_string(), "value".to_string());
+        m.insert("dosya.csv veya /tam/yol.csv".to_string(), "file.csv or /full/path.csv".to_string());
+        m.insert("güncelleme iş parçacığı kapandı".to_string(), "update thread closed".to_string());
+        m.insert("işlem #{n} başarısız: {message}".to_string(), "operation #{n} failed: {message}".to_string());
+        m.insert("işlem başarısız".to_string(), "operation failed".to_string());
+        m.insert("komut yok".to_string(), "no command".to_string());
+        m.insert("paket kaldırıldı".to_string(), "package removed".to_string());
+        m.insert("root op yok".to_string(), "no root op".to_string());
+        m.insert("tweak'ler uygulandı".to_string(), "tweaks applied".to_string());
+        m.insert("uygulanacak tweak yok.".to_string(), "no tweaks to apply.".to_string());
+        m.insert("{crit} kritik, {warn} uyarı, {info} bilgi".to_string(), "{crit} critical, {warn} warning, {info} info".to_string());
+        m.insert("{label} kopyala".to_string(), "Copy {label}".to_string());
+        m.insert("{manager}: {count} paket".to_string(), "{manager}: {count} packages".to_string());
+        m.insert("{n} MangoHud logu bulundu.".to_string(), "{n} MangoHud logs found.".to_string());
+        m.insert("{n} komut/adım".to_string(), "{n} commands/steps".to_string());
+        m.insert("{ok} tamam • {need} uygulanmalı • {manual} manuel".to_string(), "{ok} done • {need} to apply • {manual} manual".to_string());
+        m.insert("Önbellek temizlendi".to_string(), "Cache cleaned".to_string());
+        m.insert("Önce / Sonra Farkı".to_string(), "Before / After Diff".to_string());
+        m.insert("Önce ve sonra logu seçin.".to_string(), "Select before and after logs.".to_string());
+        m.insert("Öneri".to_string(), "Suggestion".to_string());
+        m.insert("Öneriler uygulanıyor...".to_string(), "Applying recommendations...".to_string());
+        m.insert("Özel seçenekleri doğrula:".to_string(), "Validate custom options:".to_string());
+        m.insert("çıkış kodu {code}".to_string(), "exit code {code}".to_string());
+        m.insert("İncele".to_string(), "Inspect".to_string());
+        m.insert("İsim:".to_string(), "Name:".to_string());
+        m.insert("İşlem uygulanıyor...".to_string(), "Applying operation...".to_string());
+        m.insert("↶ Son işlemi geri al".to_string(), "↶ Roll back last operation".to_string());
+        m.insert("○ Steam'de kurulu değil".to_string(), "○ Not installed in Steam".to_string());
+        m.insert("● Steam'de kurulu".to_string(), "● Installed in Steam".to_string());
+        m.insert("✓ Geçerli başlatma seçeneği.".to_string(), "✓ Valid launch option.".to_string());
+        m.insert("✓ Otomatik başlatma etkin".to_string(), "✓ Autostart enabled".to_string());
+        m.insert("✓ Otomatik başlatma kapatıldı".to_string(), "✓ Autostart disabled".to_string());
+        m.insert("✓ Otomatik snapshot: {name}".to_string(), "✓ Automatic snapshot: {name}".to_string());
+        m.insert("✓ {size} boşaltıldı".to_string(), "✓ {size} freed".to_string());
+        m.insert("✗ Steam açılamadı: {e}".to_string(), "✗ Could not open Steam: {e}".to_string());
+        m.insert("zram kur".to_string(), "Install zram".to_string());
+        m.insert("NVIDIA maksimum performans".to_string(), "NVIDIA maximum performance".to_string());
+        m.insert("KWin AllowTearing Kapat".to_string(), "Disable KWin AllowTearing".to_string());
+        m.insert("KWin LatencyPolicy: ExtremelyLow".to_string(), "KWin LatencyPolicy: ExtremelyLow".to_string());
+        m.insert("scx_bpfland Gaming".to_string(), "scx_bpfland Gaming".to_string());
+        m.insert("MangoHud kur".to_string(), "Install MangoHud".to_string());
+        m.insert("GameMode kur".to_string(), "Install GameMode".to_string());
+        m.insert("Gamescope kur".to_string(), "Install Gamescope".to_string());
+        m.insert("AMD GPU: high".to_string(), "AMD GPU: high".to_string());
+        m.insert("AMD GPU: auto".to_string(), "AMD GPU: auto".to_string());
+        m.insert("Önce olarak yükle".to_string(), "Load as before".to_string());
+        m.insert("Sonra olarak yükle".to_string(), "Load as after".to_string());
+        m.insert("Veri yok.".to_string(), "No data.".to_string());
+        m.insert("Önce: {source}".to_string(), "Before: {source}".to_string());
+        m.insert("Sonra: {source}".to_string(), "After: {source}".to_string());
+        m.insert("GPU yükü: {pct}%".to_string(), "GPU load: {pct}%".to_string());
+        m.insert("CPU yükü: {pct}%".to_string(), "CPU load: {pct}%".to_string());
+        m.insert("Profil: {name}".to_string(), "Profile: {name}".to_string());
+        m.insert("{n} hedef, {size} boşaltıldı".to_string(), "{n} targets, {size} freed".to_string());
+        m.insert("Kıyaslama iş parçacığı sonuç göndermeden kapandı.".to_string(), "Benchmark thread closed without sending a result.".to_string());
+        m.insert("✓ Tur oluşturuldu: {id}".to_string(), "✓ Round created: {id}".to_string());
+        m.insert("✓ Koşu eklendi: {run} (sıra {order}, {samples} örnek)".to_string(), "✓ Run added: {run} (order {order}, {samples} samples)".to_string());
+        m.insert("Koşu eklendi: {run} ({samples} örnek)".to_string(), "Run added: {run} ({samples} samples)".to_string());
+        m.insert("Log aralığı (ms)".to_string(), "Log interval (ms)".to_string());
+        m.insert("Log süresi (s)".to_string(), "Log duration (s)".to_string());
+        m.insert("Isınma (s)".to_string(), "Warmup (s)".to_string());
+        m.insert("{game} · {scene} / {created} · eşik {threshold}%".to_string(), "{game} · {scene} / {created} · threshold {threshold}%".to_string());
+        m.insert("Ayarlar: {settings} (sha256: {hash}) · Çözünürlük: {resolution} · Log aralığı: {interval} ms · Isınma: {warmup} s · Eşik: {threshold}%".to_string(), "Settings: {settings} (sha256: {hash}) · Resolution: {resolution} · Log interval: {interval} ms · Warmup: {warmup} s · Threshold: {threshold}%".to_string());
+        m.insert("Log süresi: {duration} s".to_string(), "Log duration: {duration} s".to_string());
+        m.insert("Sürümler: {versions}".to_string(), "Versions: {versions}".to_string());
+        m.insert("Not: {n}".to_string(), "Note: {n}".to_string());
+        m.insert("✓ Oturum {session} geri alındı ({changes} değişiklik, {ops} işlem).".to_string(), "✓ Session {session} rolled back ({changes} changes, {ops} operations).".to_string());
+        m.insert("oturum {session}".to_string(), "session {session}".to_string());
+        m.insert("Geri alma iş parçacığı sonuç göndermeden kapandı.".to_string(), "Rollback thread closed without sending a result.".to_string());
+        m.insert("{state} · {created} · {changes} değişiklik · {pid}".to_string(), "{state} · {created} · {changes} changes · {pid}".to_string());
+        m.insert("Gözlem iş parçacığı sonuç göndermeden kapandı.".to_string(), "Observation thread closed without sending a result.".to_string());
+        m.insert("durduruldu (çıkış kodu {code})".to_string(), "stopped (exit code {code})".to_string());
+        m.insert("İzolasyon iş parçacığı sonuç göndermeden kapandı.".to_string(), "Isolation thread closed without sending a result.".to_string());
+        m.insert("✓ IRQ uygulandı: oturum {session}; {command}".to_string(), "✓ IRQ applied: session {session}; {command}".to_string());
+        m.insert("✓ {lines} hat uygulandı | {session} | {rollback}: oyunmodu geri-al --oturum {session_id} --uygula".to_string(), "✓ {lines} lines applied | {session} | {rollback}: oyunmodu geri-al --oturum {session_id} --uygula".to_string());
+        m.insert("✗ {what} · {session} · {error}: {rollback}: oyunmodu geri-al --oturum {session_id} --uygula".to_string(), "✗ {what} · {session} · {error}: {rollback}: oyunmodu geri-al --oturum {session_id} --uygula".to_string());
+        m.insert("oturum {session_id}, {lines} hat".to_string(), "session {session_id}, {lines} lines".to_string());
+        m.insert(", çıkış kodu {code}".to_string(), ", exit code {code}".to_string());
+        m.insert("IRQ iş parçacığı sonuç göndermeden kapandı.".to_string(), "IRQ thread closed without sending a result.".to_string());
+        m.insert("{name} sayı değil: '{value}'".to_string(), "{name} is not a number: '{value}'".to_string());
+        m.insert("{name} pozitif tam sayı değil: '{value}'".to_string(), "{name} is not a positive integer: '{value}'".to_string());
+        m.insert("Geçersiz IRQ numarası: '{part}'".to_string(), "Invalid IRQ number: '{part}'".to_string());
+        m.insert("IRQ numarası 1-65535 aralığında olmalı: {n}".to_string(), "IRQ number must be in range 1-65535: {n}".to_string());
+        m.insert("En az bir IRQ numarası girin.".to_string(), "Enter at least one IRQ number.".to_string());
+        m.insert("Mod:".to_string(), "Mode:".to_string());
+        m.insert("VRAM:".to_string(), "VRAM:".to_string());
+        m.insert("Tweak'ler".to_string(), "Tweaks".to_string());
+        m.insert("Shader Cache".to_string(), "Shader Cache".to_string());
+        m.insert("JSON:".to_string(), "JSON:".to_string());
+        m.insert("Oyun tweak'leri: {game}".to_string(), "Game tweaks: {game}".to_string());
         m
     })
 }
@@ -1195,4 +1380,74 @@ pub fn tr(text: &str) -> String {
 
 pub fn tr_fmt(text: &str) -> String {
     tr(text)
+}
+
+/// Çeviri anahtarını alır ve `{ad}` yer tutucularını verilen değerlerle
+/// değiştirir. Örn. `tr_with("{n} paket", &[("n", "3")])`.
+pub fn tr_with(text: &str, vars: &[(&str, &str)]) -> String {
+    if current() == "tr" {
+        return replace_vars(text, vars);
+    }
+    translate_with_map(text, en_map(), vars)
+}
+
+fn translate_with_map(text: &str, map: &HashMap<String, String>, vars: &[(&str, &str)]) -> String {
+    let translated = map.get(text).map(String::as_str).unwrap_or(text);
+    replace_vars(translated, vars)
+}
+
+fn replace_vars(text: &str, vars: &[(&str, &str)]) -> String {
+    let mut out = text.to_string();
+    for (key, value) in vars {
+        out = out.replace(&format!("{{{key}}}"), value);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn english_map_translates_dynamic_messages_and_formats_placeholders() {
+        let map = en_map();
+        let out = translate_with_map(
+            "işlem #{n} başarısız: {message}",
+            map,
+            &[("n", "2"), ("message", "izin yok")],
+        );
+        assert_eq!(out, "operation #2 failed: izin yok");
+        let out = translate_with_map(
+            "Ağ: ↓ {down}/s  ↑ {up}/s | Disk I/O: R {read}/s  W {write}/s",
+            map,
+            &[("down", "1"), ("up", "2"), ("read", "3"), ("write", "4")],
+        );
+        assert_eq!(out, "Network: ↓ 1/s  ↑ 2/s | Disk I/O: R 3/s  W 4/s");
+        let out = translate_with_map(
+            "✓ Oturum {session} geri alındı ({changes} değişiklik, {ops} işlem).",
+            map,
+            &[("session", "s1"), ("changes", "2"), ("ops", "3")],
+        );
+        assert_eq!(out, "✓ Session s1 rolled back (2 changes, 3 operations).");
+        // Bilinmeyen anahtar Türkçe kalır; yer tutucular yine de doldurulur.
+        assert_eq!(
+            translate_with_map("Bilinmeyen {x}", map, &[("x", "1")]),
+            "Bilinmeyen 1"
+        );
+        // Sık kullanılan dinamik anahtarların İngilizce karşılığı boş olmamalı.
+        for key in [
+            "Arka plan işlemi sürüyor; tamamlanmasını bekleyin.",
+            "Dosya adı veya yolu:",
+            "Rapor kaydedildi",
+            "Temizleme",
+            "Yük",
+            "İşlem uygulanıyor...",
+        ] {
+            let v = map
+                .get(key)
+                .unwrap_or_else(|| panic!("eksik anahtar: {key}"));
+            assert!(!v.trim().is_empty(), "boş çeviri: {key}");
+            assert_ne!(v, key, "çevrilmemiş anahtar: {key}");
+        }
+    }
 }

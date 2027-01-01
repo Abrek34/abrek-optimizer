@@ -47,7 +47,9 @@ enum DialogTarget {
     AddLog,
     AnalyzeLog,
     ExportBenchReport,
+    ExportAnalyzeReport,
     ExportMonitorReport,
+    ExportDiscoveryReport,
 }
 
 const MAX_LOG_LINES: usize = 1000;
@@ -127,6 +129,9 @@ pub struct OyunmoduPanels {
     analyze_warmup: String,
     analyze_interval: String,
     analyze_msg: String,
+    analyze_file_msg: String,
+    analyze_json: bool,
+    analyze_stats: Option<LogStats>,
     analyze_output: String,
     verify_round: String,
     report: Option<ComparisonReport>,
@@ -227,6 +232,9 @@ impl OyunmoduPanels {
             analyze_warmup: "0.0".to_string(),
             analyze_interval: "0.0".to_string(),
             analyze_msg: String::new(),
+            analyze_file_msg: String::new(),
+            analyze_json: false,
+            analyze_stats: None,
             analyze_output: String::new(),
             verify_round: String::new(),
             report: None,
@@ -366,16 +374,25 @@ impl OyunmoduPanels {
             (DialogTarget::AnalyzeLog, DialogResult::PickedFile(path)) => {
                 self.analyze_path = path.to_string_lossy().into_owned();
                 self.analyze_msg.clear();
+                self.analyze_file_msg.clear();
             }
             (DialogTarget::ExportBenchReport, DialogResult::SavedFile(path)) => {
                 self.report_file_msg =
                     format!("✓ {}: {}", i18n::tr("Rapor kaydedildi"), path.display());
                 *status = self.report_file_msg.clone();
             }
+            (DialogTarget::ExportAnalyzeReport, DialogResult::SavedFile(path)) => {
+                self.analyze_file_msg =
+                    format!("✓ {}: {}", i18n::tr("Rapor kaydedildi"), path.display());
+                *status = self.analyze_file_msg.clone();
+            }
             (DialogTarget::ExportMonitorReport, DialogResult::SavedFile(path)) => {
                 self.mon_file_msg =
                     format!("✓ {}: {}", i18n::tr("Rapor kaydedildi"), path.display());
                 *status = self.mon_file_msg.clone();
+            }
+            (DialogTarget::ExportDiscoveryReport, DialogResult::SavedFile(path)) => {
+                *status = format!("✓ {}: {}", i18n::tr("Rapor kaydedildi"), path.display());
             }
             _ => {}
         }
@@ -387,10 +404,16 @@ impl OyunmoduPanels {
         self.file_dialog.open_csv(start.as_deref());
     }
 
+    /// Ana penceredeki Sistem Analizi raporu için dışa aktarma penceresini açar.
+    pub fn open_discovery_export(&mut self, default_name: String, content: String) {
+        self.open_export_dialog(DialogTarget::ExportDiscoveryReport, default_name, content);
+    }
+
     fn open_export_dialog(&mut self, target: DialogTarget, default_name: String, content: String) {
         self.dialog_target = target;
         match target {
             DialogTarget::ExportBenchReport => self.report_file_msg.clear(),
+            DialogTarget::ExportAnalyzeReport => self.analyze_file_msg.clear(),
             DialogTarget::ExportMonitorReport => self.mon_file_msg.clear(),
             _ => {}
         }
@@ -494,7 +517,10 @@ impl OyunmoduPanels {
             self.handle_bench_msg(msg, status);
         }
         if disconnected && !had_msgs {
-            self.bench_msg = "✗ Kıyaslama iş parçacığı sonuç göndermeden kapandı.".to_string();
+            self.bench_msg = format!(
+                "✗ {}",
+                i18n::tr("Kıyaslama iş parçacığı sonuç göndermeden kapandı.")
+            );
             *status = self.bench_msg.clone();
         }
     }
@@ -503,7 +529,7 @@ impl OyunmoduPanels {
         match msg {
             BenchMsg::RoundStarted(Ok(meta)) => {
                 let id = meta.round_id.clone();
-                self.bench_msg = format!("✓ Tur oluşturuldu: {id}");
+                self.bench_msg = i18n::tr_with("✓ Tur oluşturuldu: {id}", &[("id", &id)]);
                 *status = self.bench_msg.clone();
                 self.report = None;
                 self.report_output.clear();
@@ -518,15 +544,25 @@ impl OyunmoduPanels {
                 *status = self.bench_msg.clone();
             }
             BenchMsg::RunAdded(Ok(meta)) => {
-                let mut text = format!(
-                    "✓ Koşu eklendi: {} (sıra {}, {} örnek)",
-                    meta.run_id, meta.order_index, meta.samples
+                let mut text = i18n::tr_with(
+                    "✓ Koşu eklendi: {run} (sıra {order}, {samples} örnek)",
+                    &[
+                        ("run", &meta.run_id),
+                        ("order", &meta.order_index.to_string()),
+                        ("samples", &meta.samples.to_string()),
+                    ],
                 );
                 for w in &meta.warnings {
                     text.push_str(&format!("\n  - {w}"));
                 }
                 self.add_msg = text;
-                *status = format!("Koşu eklendi: {} ({} örnek)", meta.run_id, meta.samples);
+                *status = i18n::tr_with(
+                    "Koşu eklendi: {run} ({samples} örnek)",
+                    &[
+                        ("run", &meta.run_id),
+                        ("samples", &meta.samples.to_string()),
+                    ],
+                );
                 self.report = None;
                 self.report_output.clear();
                 self.report_msg = i18n::tr("Tur değişti; raporu yeniden oluşturun.").to_string();
@@ -550,7 +586,9 @@ impl OyunmoduPanels {
                 *status = self.report_msg.clone();
             }
             BenchMsg::Analyzed(Ok(stats)) => {
-                self.analyze_output = bench::format_stats_text(&stats);
+                self.analyze_file_msg.clear();
+                self.analyze_stats = Some((*stats).clone());
+                self.render_analyze_output();
                 self.analyze_msg = format!(
                     "✓ {}: {} {}",
                     i18n::tr("Analiz tamam"),
@@ -574,6 +612,18 @@ impl OyunmoduPanels {
         };
     }
 
+    fn render_analyze_output(&mut self) {
+        let Some(stats) = &self.analyze_stats else {
+            self.analyze_output.clear();
+            return;
+        };
+        self.analyze_output = if self.analyze_json {
+            serde_json::to_string_pretty(stats).unwrap_or_else(|_| "{}".to_string())
+        } else {
+            bench::format_stats_text(stats)
+        };
+    }
+
     fn start_bench_round(&mut self, status: &mut String) {
         let extra_versions = match parse_version_lines(&self.nr_versions) {
             Ok(v) => v,
@@ -591,16 +641,17 @@ impl OyunmoduPanels {
                 return;
             }
         };
-        let log_interval_ms = match parse_f64_or(&self.nr_log_interval, 0.0, "Log aralığı (ms)")
+        let log_interval_ms =
+            match parse_f64_or(&self.nr_log_interval, 0.0, &i18n::tr("Log aralığı (ms)")) {
+                Ok(v) => v,
+                Err(e) => {
+                    self.bench_msg = format!("✗ {e}");
+                    *status = self.bench_msg.clone();
+                    return;
+                }
+            };
+        let log_duration_s = match parse_opt_f64(&self.nr_log_duration, &i18n::tr("Log süresi (s)"))
         {
-            Ok(v) => v,
-            Err(e) => {
-                self.bench_msg = format!("✗ {e}");
-                *status = self.bench_msg.clone();
-                return;
-            }
-        };
-        let log_duration_s = match parse_opt_f64(&self.nr_log_duration, "Log süresi (s)") {
             Ok(v) => v,
             Err(e) => {
                 self.bench_msg = format!("✗ {e}");
@@ -709,7 +760,7 @@ impl OyunmoduPanels {
             *status = self.analyze_msg.clone();
             return;
         }
-        let warmup = match parse_f64_or(&self.analyze_warmup, 0.0, "Isınma (s)") {
+        let warmup = match parse_f64_or(&self.analyze_warmup, 0.0, &i18n::tr("Isınma (s)")) {
             Ok(v) => v,
             Err(e) => {
                 self.analyze_msg = format!("✗ {e}");
@@ -717,16 +768,20 @@ impl OyunmoduPanels {
                 return;
             }
         };
-        let interval = match parse_f64_or(&self.analyze_interval, 0.0, "Log aralığı (ms)") {
-            Ok(v) => v,
-            Err(e) => {
-                self.analyze_msg = format!("✗ {e}");
-                *status = self.analyze_msg.clone();
-                return;
-            }
-        };
+        let interval =
+            match parse_f64_or(&self.analyze_interval, 0.0, &i18n::tr("Log aralığı (ms)")) {
+                Ok(v) => v,
+                Err(e) => {
+                    self.analyze_msg = format!("✗ {e}");
+                    *status = self.analyze_msg.clone();
+                    return;
+                }
+            };
         let log = PathBuf::from(raw);
         self.analyze_msg.clear();
+        self.analyze_file_msg.clear();
+        self.analyze_stats = None;
+        self.analyze_output.clear();
         self.spawn_bench_job("Log analiz ediliyor...", move || {
             BenchMsg::Analyzed(
                 bench::analyze_file(&log, warmup, interval)
@@ -812,9 +867,14 @@ impl OyunmoduPanels {
                         }
                         theme::muted(
                             ui,
-                            &format!(
-                                "{} · {} / {} · eşik {:.2}%",
-                                r.game, r.scene, r.created_at, r.min_effect_pct
+                            &i18n::tr_with(
+                                "{game} · {scene} / {created} · eşik {threshold}%",
+                                &[
+                                    ("game", &r.game),
+                                    ("scene", &r.scene),
+                                    ("created", &r.created_at),
+                                    ("threshold", &format!("{:.2}", r.min_effect_pct)),
+                                ],
                             ),
                         );
                     });
@@ -840,18 +900,26 @@ impl OyunmoduPanels {
                 );
                 theme::muted(
                     ui,
-                    &format!(
-                        "Ayarlar: {} (sha256: {}) · Çözünürlük: {} · Log aralığı: {:.1} ms · Isınma: {:.1} s · Eşik: {:.2}%",
-                        meta.settings,
-                        meta.settings_hash,
-                        meta.resolution.as_deref().unwrap_or("-"),
-                        meta.mangohud_log_interval_ms,
-                        meta.warmup_cut_s,
-                        meta.min_effect_pct
+                    &i18n::tr_with(
+                        "Ayarlar: {settings} (sha256: {hash}) · Çözünürlük: {resolution} · Log aralığı: {interval} ms · Isınma: {warmup} s · Eşik: {threshold}%",
+                        &[
+                            ("settings", &meta.settings),
+                            ("hash", &meta.settings_hash),
+                            ("resolution", meta.resolution.as_deref().unwrap_or("-")),
+                            ("interval", &format!("{:.1}", meta.mangohud_log_interval_ms)),
+                            ("warmup", &format!("{:.1}", meta.warmup_cut_s)),
+                            ("threshold", &format!("{:.2}", meta.min_effect_pct)),
+                        ],
                     ),
                 );
                 if let Some(dur) = meta.mangohud_log_duration_s {
-                    theme::muted(ui, &format!("Log süresi: {:.1} s", dur));
+                    theme::muted(
+                        ui,
+                        &i18n::tr_with(
+                            "Log süresi: {duration} s",
+                            &[("duration", &format!("{dur:.1}"))],
+                        ),
+                    );
                 }
                 let versions = meta
                     .versions
@@ -860,10 +928,13 @@ impl OyunmoduPanels {
                     .collect::<Vec<_>>()
                     .join(", ");
                 if !versions.is_empty() {
-                    theme::muted(ui, &format!("Sürümler: {versions}"));
+                    theme::muted(
+                        ui,
+                        &i18n::tr_with("Sürümler: {versions}", &[("versions", &versions)]),
+                    );
                 }
                 if let Some(n) = &meta.notes {
-                    theme::muted(ui, &format!("Not: {n}"));
+                    theme::muted(ui, &i18n::tr_with("Not: {n}", &[("n", n)]));
                 }
                 ui.add_space(4.0);
                 let runs = self.run_metas.clone();
@@ -1158,6 +1229,31 @@ impl OyunmoduPanels {
                 }
             });
             show_msg(ui, &self.analyze_msg);
+            if self.analyze_stats.is_some() {
+                ui.horizontal_wrapped(|ui| {
+                    let mut json_view = self.analyze_json;
+                    if ui
+                        .checkbox(&mut json_view, i18n::tr("JSON görünümü"))
+                        .changed()
+                    {
+                        self.analyze_json = json_view;
+                        self.render_analyze_output();
+                    }
+                    let can_export = !self.analyze_output.trim().is_empty();
+                    if ui
+                        .add_enabled(
+                            can_export,
+                            egui::Button::new(i18n::tr("Raporu dışa aktar...")),
+                        )
+                        .clicked()
+                    {
+                        let content = self.analyze_output.clone();
+                        let name = analyze_export_name(&self.analyze_path, self.analyze_json);
+                        self.open_export_dialog(DialogTarget::ExportAnalyzeReport, name, content);
+                    }
+                });
+                show_msg(ui, &self.analyze_file_msg);
+            }
             text_output(ui, &self.analyze_output, 10);
         });
     }
@@ -1238,14 +1334,18 @@ impl OyunmoduPanels {
             self.session_confirm = false;
             match res {
                 Ok(res) => {
-                    self.session_msg = format!(
-                        "✓ Oturum {} geri alındı ({} değişiklik, {} işlem).",
-                        res.session_id, res.restored_changes, res.operations
+                    self.session_msg = i18n::tr_with(
+                        "✓ Oturum {session} geri alındı ({changes} değişiklik, {ops} işlem).",
+                        &[
+                            ("session", &res.session_id),
+                            ("changes", &res.restored_changes.to_string()),
+                            ("ops", &res.operations.to_string()),
+                        ],
                     );
                     *status = self.session_msg.clone();
                     history::record(
                         "Oyunmodu geri alma",
-                        &format!("oturum {}", res.session_id),
+                        &i18n::tr_with("oturum {session}", &[("session", &res.session_id)]),
                         true,
                     );
                 }
@@ -1254,7 +1354,7 @@ impl OyunmoduPanels {
                     *status = self.session_msg.clone();
                     history::record(
                         "Oyunmodu geri alma",
-                        &format!("oturum {}", self.selected_session),
+                        &i18n::tr_with("oturum {session}", &[("session", &self.selected_session)]),
                         false,
                     );
                 }
@@ -1263,7 +1363,10 @@ impl OyunmoduPanels {
         } else if disconnected && self.session_rx.is_some() {
             self.session_rx = None;
             self.session_confirm = false;
-            self.session_msg = "✗ Geri alma iş parçacığı sonuç göndermeden kapandı.".to_string();
+            self.session_msg = format!(
+                "✗ {}",
+                i18n::tr("Geri alma iş parçacığı sonuç göndermeden kapandı.")
+            );
             *status = self.session_msg.clone();
         }
     }
@@ -1309,16 +1412,20 @@ impl OyunmoduPanels {
                                 s.session_id.clone(),
                                 &s.session_id,
                             );
+                            let pid = s
+                                .pid
+                                .map(|p| format!("PID {p}"))
+                                .unwrap_or_else(|| "PID -".to_string());
                             theme::muted(
                                 ui,
-                                &format!(
-                                    "{} · {} · {} değişiklik · {}",
-                                    i18n::tr(session::effective_state_tr(s)),
-                                    s.created_at,
-                                    s.changes.len(),
-                                    s.pid
-                                        .map(|p| format!("PID {p}"))
-                                        .unwrap_or_else(|| "PID -".to_string())
+                                &i18n::tr_with(
+                                    "{state} · {created} · {changes} değişiklik · {pid}",
+                                    &[
+                                        ("state", &i18n::tr(session::effective_state_tr(s))),
+                                        ("created", &s.created_at),
+                                        ("changes", &s.changes.len().to_string()),
+                                        ("pid", &pid),
+                                    ],
                                 ),
                             );
                         });
@@ -1752,7 +1859,10 @@ impl OyunmoduPanels {
             self.mon_cancel = None;
             self.mon_progress = None;
             self.mon_command_active = false;
-            self.mon_msg = "✗ Gözlem iş parçacığı sonuç göndermeden kapandı.".to_string();
+            self.mon_msg = format!(
+                "✗ {}",
+                i18n::tr("Gözlem iş parçacığı sonuç göndermeden kapandı.")
+            );
             *status = self.mon_msg.clone();
         }
     }
@@ -2041,7 +2151,10 @@ impl OyunmoduPanels {
                             *status = self.iso_msg.clone();
                             history::record(
                                 "Oyunmodu izolasyon",
-                                &format!("durduruldu (çıkış kodu {})", out.exit_code),
+                                &i18n::tr_with(
+                                    "durduruldu (çıkış kodu {code})",
+                                    &[("code", &out.exit_code.to_string())],
+                                ),
                                 true,
                             );
                         }
@@ -2055,14 +2168,14 @@ impl OyunmoduPanels {
                             *status = self.iso_msg.clone();
                             history::record(
                                 "Oyunmodu izolasyon",
-                                &format!("çıkış kodu {code}"),
+                                &i18n::tr_with("çıkış kodu {code}", &[("code", &code.to_string())]),
                                 code == 0,
                             );
                         }
                         Err(e) => {
                             self.iso_msg = format!("✗ {e}");
                             *status = self.iso_msg.clone();
-                            history::record("Oyunmodu izolasyon", "başarısız", false);
+                            history::record("Oyunmodu izolasyon", &i18n::tr("başarısız"), false);
                         }
                     }
                 }
@@ -2071,7 +2184,10 @@ impl OyunmoduPanels {
         if disconnected && self.iso_rx.is_some() {
             self.iso_rx = None;
             self.iso_cancel = None;
-            self.iso_msg = "✗ İzolasyon iş parçacığı sonuç göndermeden kapandı.".to_string();
+            self.iso_msg = format!(
+                "✗ {}",
+                i18n::tr("İzolasyon iş parçacığı sonuç göndermeden kapandı.")
+            );
             *status = self.iso_msg.clone();
         }
     }
@@ -2380,10 +2496,12 @@ impl OyunmoduPanels {
                         session_id,
                         i18n::tr("komut çalışıyor")
                     );
-                    *status = format!(
-                        "✓ IRQ uygulandı: oturum {}; {}",
-                        session_id,
-                        i18n::tr("komut çalışıyor")
+                    *status = i18n::tr_with(
+                        "✓ IRQ uygulandı: oturum {session}; {command}",
+                        &[
+                            ("session", &session_id),
+                            ("command", &i18n::tr("komut çalışıyor")),
+                        ],
                     );
                     // Yeni oturum Oturumlar sekmesinde hemen seçili gelir.
                     self.selected_session = session_id;
@@ -2413,7 +2531,7 @@ impl OyunmoduPanels {
                     self.irq_confirm = false;
                     self.irq_msg = format!("✗ {e}");
                     *status = self.irq_msg.clone();
-                    history::record("Oyunmodu IRQ yönlendirme", "başarısız", false);
+                    history::record("Oyunmodu IRQ yönlendirme", &i18n::tr("başarısız"), false);
                     self.refresh_sessions();
                 }
                 IrqMsg::Done {
@@ -2432,16 +2550,16 @@ impl OyunmoduPanels {
                     self.irq_confirm = false;
                     self.selected_session = session_id.clone();
                     let session_text = format!("{} {}", i18n::tr("oturum"), session_id);
-                    let had_command = restored.is_some();
                     let (msg, ok) = match restored {
                         None => {
-                            let msg = format!(
-                                "✓ {} {} | {} | {}: oyunmodu geri-al --oturum {} --uygula",
-                                applied_lines,
-                                i18n::tr("hat uygulandı"),
-                                session_text,
-                                i18n::tr("Geri alma"),
-                                session_id
+                            let msg = i18n::tr_with(
+                                "✓ {lines} hat uygulandı | {session} | {rollback}: oyunmodu geri-al --oturum {session_id} --uygula",
+                                &[
+                                    ("lines", &applied_lines.to_string()),
+                                    ("session", &session_text),
+                                    ("rollback", &i18n::tr("Geri alma")),
+                                    ("session_id", &session_id),
+                                ],
                             );
                             (msg, true)
                         }
@@ -2481,11 +2599,15 @@ impl OyunmoduPanels {
                                     )
                                 }
                                 Err(e) => {
-                                    let msg = format!(
-                                        "✗ {what} · {session_text} · {}: {e} · {}: oyunmodu geri-al --oturum {} --uygula",
-                                        i18n::tr("geri alınamadı"),
-                                        i18n::tr("Geri alma"),
-                                        session_id
+                                    let msg = i18n::tr_with(
+                                        "✗ {what} · {session} · {error}: {rollback}: oyunmodu geri-al --oturum {session_id} --uygula",
+                                        &[
+                                            ("what", &what),
+                                            ("session", &session_text),
+                                            ("error", &e),
+                                            ("rollback", &i18n::tr("Geri alma")),
+                                            ("session_id", &session_id),
+                                        ],
                                     );
                                     (msg, false)
                                 }
@@ -2494,21 +2616,20 @@ impl OyunmoduPanels {
                     };
                     self.irq_msg = msg;
                     *status = self.irq_msg.clone();
-                    if had_command {
-                        let detail = format!(
-                            "oturum {session_id}, {applied_lines} hat{}",
-                            command_exit_code
-                                .map(|c| format!(", çıkış kodu {c}"))
-                                .unwrap_or_default()
-                        );
-                        history::record("Oyunmodu IRQ yönlendirme", &detail, ok);
-                    } else {
-                        history::record(
-                            "Oyunmodu IRQ yönlendirme",
-                            &format!("oturum {session_id}, {applied_lines} hat"),
-                            true,
-                        );
+                    let mut detail = i18n::tr_with(
+                        "oturum {session_id}, {lines} hat",
+                        &[
+                            ("session_id", &session_id),
+                            ("lines", &applied_lines.to_string()),
+                        ],
+                    );
+                    if let Some(c) = command_exit_code {
+                        detail.push_str(&i18n::tr_with(
+                            ", çıkış kodu {code}",
+                            &[("code", &c.to_string())],
+                        ));
                     }
+                    history::record("Oyunmodu IRQ yönlendirme", &detail, ok);
                     self.refresh_sessions();
                 }
             }
@@ -2520,7 +2641,10 @@ impl OyunmoduPanels {
             self.irq_command_running = false;
             self.irq_restoring = false;
             self.irq_confirm = false;
-            self.irq_msg = "✗ IRQ iş parçacığı sonuç göndermeden kapandı.".to_string();
+            self.irq_msg = format!(
+                "✗ {}",
+                i18n::tr("IRQ iş parçacığı sonuç göndermeden kapandı.")
+            );
             *status = self.irq_msg.clone();
             self.refresh_sessions();
         }
@@ -2793,14 +2917,30 @@ fn non_empty(raw: &str) -> Option<String> {
     }
 }
 
+/// Tek log analizi dışa aktarımı için güvenli varsayılan dosya adı.
+fn analyze_export_name(path: &str, json: bool) -> String {
+    let raw = PathBuf::from(path.trim());
+    let stem = raw
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("mangohud");
+    let ext = if json { "json" } else { "txt" };
+    format!("{stem}-analiz.{ext}")
+}
+
 fn parse_f64_or(raw: &str, default: f64, name: &str) -> Result<f64, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Ok(default);
     }
-    trimmed
-        .parse::<f64>()
-        .map_err(|_| format!("{name} sayı değil: '{trimmed}'"))
+    trimmed.parse::<f64>().map_err(|_| {
+        i18n::tr_with(
+            "{name} sayı değil: '{value}'",
+            &[("name", name), ("value", trimmed)],
+        )
+    })
 }
 
 fn parse_opt_f64(raw: &str, name: &str) -> Result<Option<f64>, String> {
@@ -2808,10 +2948,12 @@ fn parse_opt_f64(raw: &str, name: &str) -> Result<Option<f64>, String> {
     if trimmed.is_empty() {
         return Ok(None);
     }
-    trimmed
-        .parse::<f64>()
-        .map(Some)
-        .map_err(|_| format!("{name} sayı değil: '{trimmed}'"))
+    trimmed.parse::<f64>().map(Some).map_err(|_| {
+        i18n::tr_with(
+            "{name} sayı değil: '{value}'",
+            &[("name", name), ("value", trimmed)],
+        )
+    })
 }
 
 fn parse_opt_u32(raw: &str, name: &str) -> Result<Option<u32>, String> {
@@ -2819,10 +2961,12 @@ fn parse_opt_u32(raw: &str, name: &str) -> Result<Option<u32>, String> {
     if trimmed.is_empty() {
         return Ok(None);
     }
-    trimmed
-        .parse::<u32>()
-        .map(Some)
-        .map_err(|_| format!("{name} pozitif tam sayı değil: '{trimmed}'"))
+    trimmed.parse::<u32>().map(Some).map_err(|_| {
+        i18n::tr_with(
+            "{name} pozitif tam sayı değil: '{value}'",
+            &[("name", name), ("value", trimmed)],
+        )
+    })
 }
 
 fn parse_version_lines(raw: &str) -> Result<Vec<(String, String)>, String> {
@@ -2847,14 +2991,17 @@ fn parse_irq_numbers(raw: &str) -> Result<Vec<u32>, String> {
         }
         let n: u32 = part
             .parse()
-            .map_err(|_| format!("Geçersiz IRQ numarası: '{part}'"))?;
+            .map_err(|_| i18n::tr_with("Geçersiz IRQ numarası: '{part}'", &[("part", part)]))?;
         if n == 0 || n > 65_535 {
-            return Err(format!("IRQ numarası 1-65535 aralığında olmalı: {n}"));
+            return Err(i18n::tr_with(
+                "IRQ numarası 1-65535 aralığında olmalı: {n}",
+                &[("n", &n.to_string())],
+            ));
         }
         out.push(n);
     }
     if out.is_empty() {
-        return Err("En az bir IRQ numarası girin.".to_string());
+        return Err(i18n::tr("En az bir IRQ numarası girin."));
     }
     out.sort_unstable();
     out.dedup();
@@ -2889,11 +3036,17 @@ fn priv_runner(ops: &[serde_json::Value]) -> Result<(), String> {
             .and_then(|r| r.get("message"))
             .and_then(|v| v.as_str())
             .unwrap_or("bilinmeyen hata");
-        return Err(format!("işlem #{} başarısız: {message}", idx + 1));
+        return Err(i18n::tr_with(
+            "işlem #{n} başarısız: {message}",
+            &[
+                ("n", &(idx + 1).to_string()),
+                ("message", &i18n::tr(message)),
+            ],
+        ));
     }
-    Err(format!(
-        "ayrıcalıklı yardımcı başarısız (çıkış kodu {})",
-        res.code
+    Err(i18n::tr_with(
+        "ayrıcalıklı yardımcı başarısız (çıkış kodu {code})",
+        &[("code", &res.code.to_string())],
     ))
 }
 
@@ -3405,6 +3558,22 @@ mod tests {
     }
 
     #[test]
+    fn discovery_export_dialog_opens_and_renders_headless() {
+        let mut panels = OyunmoduPanels::new();
+        panels.open_discovery_export(
+            "sistem-analizi.json".to_string(),
+            "{\"schema_version\":1}".to_string(),
+        );
+        assert!(panels.file_dialog.is_open());
+        let ctx = egui::Context::default();
+        let mut status = String::new();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            panels.show_file_dialog(ctx, &mut status);
+        });
+        assert!(panels.file_dialog.is_open());
+    }
+
+    #[test]
     fn export_dialog_opens_and_renders_headless() {
         let mut panels = OyunmoduPanels::new();
         panels.open_export_dialog(
@@ -3418,6 +3587,36 @@ mod tests {
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             panels.show_file_dialog(ctx, &mut status);
         });
+        assert!(panels.file_dialog.is_open());
+    }
+
+    #[test]
+    fn analyze_export_builds_text_and_json_views() {
+        assert_eq!(
+            analyze_export_name("/tmp/loglar/mangohud-2027.csv", false),
+            "mangohud-2027-analiz.txt"
+        );
+        assert_eq!(analyze_export_name("", true), "mangohud-analiz.json");
+        let mut panels = OyunmoduPanels::new();
+        let stats = LogStats {
+            source: "örnek.csv".to_string(),
+            samples: 12,
+            ..Default::default()
+        };
+        panels.analyze_stats = Some(stats);
+        panels.analyze_json = false;
+        panels.render_analyze_output();
+        assert!(panels.analyze_output.contains("Örnek: 12"));
+        panels.analyze_json = true;
+        panels.render_analyze_output();
+        let parsed: serde_json::Value =
+            serde_json::from_str(&panels.analyze_output).expect("geçerli JSON");
+        assert_eq!(parsed["samples"], 12);
+        panels.open_export_dialog(
+            DialogTarget::ExportAnalyzeReport,
+            analyze_export_name("log.csv", true),
+            panels.analyze_output.clone(),
+        );
         assert!(panels.file_dialog.is_open());
     }
 }

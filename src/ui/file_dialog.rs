@@ -144,6 +144,52 @@ impl FileDialog {
         }
     }
 
+    /// Açma kipinde dosya adı/yol alanını çözer: dosya seçer, dizine girer
+    /// veya hatayı `self.error` alanına yazar.
+    fn submit_open_input(&mut self) -> Option<PathBuf> {
+        let target = resolve_open_path(
+            &self.filename,
+            &self.dir,
+            self.show_all,
+            dirs::home_dir().as_deref(),
+        );
+        match target {
+            OpenTarget::Empty => None,
+            OpenTarget::Dir(dir) => {
+                self.filename.clear();
+                self.navigate(dir);
+                None
+            }
+            OpenTarget::File(path) => {
+                self.error.clear();
+                if let Some(parent) = path.parent() {
+                    if parent.is_dir() {
+                        self.last_dir = Some(normalize_dir(parent.to_path_buf()));
+                    }
+                }
+                Some(path)
+            }
+            OpenTarget::NotCsv(path) => {
+                self.error = format!(
+                    "{}: {}",
+                    i18n::tr(
+                        "Bu dosya CSV değil (tüm dosyaları göstermek için kutuyu işaretleyin)."
+                    ),
+                    path.to_string_lossy()
+                );
+                None
+            }
+            OpenTarget::Missing(path) => {
+                self.error = format!(
+                    "{}: {}",
+                    i18n::tr("Dosya bulunamadı"),
+                    path.to_string_lossy()
+                );
+                None
+            }
+        }
+    }
+
     fn reload(&mut self) {
         self.entries.clear();
         self.dir_error.clear();
@@ -245,6 +291,37 @@ impl FileDialog {
                             self.error.clear();
                         }
                     });
+                    ui.add_space(4.0);
+                } else {
+                    let mut submit = false;
+                    ui.horizontal(|ui| {
+                        ui.label(i18n::tr("Dosya adı veya yolu:"));
+                        let resp = ui.add(
+                            egui::TextEdit::singleline(&mut self.filename)
+                                .desired_width(380.0)
+                                .hint_text(i18n::tr("dosya.csv veya /tam/yol.csv")),
+                        );
+                        if resp.changed() {
+                            self.error.clear();
+                        }
+                        let enter =
+                            resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        if enter
+                            || ui
+                                .add_enabled(
+                                    !self.filename.trim().is_empty(),
+                                    egui::Button::new(i18n::tr("Seç")),
+                                )
+                                .clicked()
+                        {
+                            submit = true;
+                        }
+                    });
+                    if submit {
+                        if let Some(path) = self.submit_open_input() {
+                            result = Some(DialogResult::PickedFile(path));
+                        }
+                    }
                     ui.add_space(4.0);
                 }
 
@@ -382,7 +459,10 @@ impl FileDialog {
                     });
                 } else {
                     ui.horizontal(|ui| {
-                        theme::muted(ui, &i18n::tr("Bir dosyaya tıklayın."));
+                        theme::muted(
+                            ui,
+                            &i18n::tr("Bir dosyaya tıklayın veya yukarıya ad/yol yazın."),
+                        );
                         if ui.button(i18n::tr("İptal")).clicked() {
                             cancel = true;
                         }
@@ -406,6 +486,61 @@ impl FileDialog {
 
 fn normalize_dir(dir: PathBuf) -> PathBuf {
     fs::canonicalize(&dir).unwrap_or(dir)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum OpenTarget {
+    Empty,
+    Dir(PathBuf),
+    File(PathBuf),
+    NotCsv(PathBuf),
+    Missing(PathBuf),
+}
+
+fn expand_tilde(raw: &str, home: Option<&Path>) -> PathBuf {
+    let trimmed = raw.trim();
+    if trimmed == "~" {
+        return home
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("~"));
+    }
+    if let Some(rest) = trimmed.strip_prefix("~/") {
+        if let Some(home) = home {
+            return home.join(rest);
+        }
+    }
+    PathBuf::from(trimmed)
+}
+
+/// Açma kipinde yazılan ad/yolu çözer. Göreli yollar geçerli dizine göre
+/// yorumlanır; `~/` ev dizinine genişletilir; dizin yazılırsa gezinilir.
+fn resolve_open_path(raw: &str, dir: &Path, show_all: bool, home: Option<&Path>) -> OpenTarget {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return OpenTarget::Empty;
+    }
+    let expanded = expand_tilde(trimmed, home);
+    let candidate = if expanded.is_absolute() {
+        expanded
+    } else {
+        dir.join(expanded)
+    };
+    match fs::metadata(&candidate) {
+        Ok(meta) if meta.is_dir() => OpenTarget::Dir(normalize_dir(candidate)),
+        Ok(meta) if meta.is_file() => {
+            let path = fs::canonicalize(&candidate).unwrap_or(candidate);
+            let name = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default();
+            if !show_all && !is_csv(name) {
+                OpenTarget::NotCsv(path)
+            } else {
+                OpenTarget::File(path)
+            }
+        }
+        _ => OpenTarget::Missing(candidate),
+    }
 }
 
 fn is_csv(name: &str) -> bool {
@@ -455,23 +590,25 @@ fn path_exists(path: &Path) -> bool {
 /// üzerine ancak `overwrite` true ise yazılır. Metin sonu satır sonuyla biter.
 pub fn write_export_file(path: &Path, content: &str, overwrite: bool) -> Result<(), String> {
     let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
-        return Err("Geçersiz hedef dosya adı.".to_string());
+        return Err(i18n::tr("Geçersiz hedef dosya adı."));
     };
     if !is_valid_filename(name) {
-        return Err("Geçersiz hedef dosya adı.".to_string());
+        return Err(i18n::tr("Geçersiz hedef dosya adı."));
     }
     if path_exists(path) {
         if !overwrite {
-            return Err("Hedef dosya zaten var; üzerine yazmak için onaylayın.".to_string());
+            return Err(i18n::tr(
+                "Hedef dosya zaten var; üzerine yazmak için onaylayın.",
+            ));
         }
         if fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) {
-            return Err("Hedef bir dizin; dosya adı seçin.".to_string());
+            return Err(i18n::tr("Hedef bir dizin; dosya adı seçin."));
         }
     }
     let parent = path
         .parent()
         .filter(|p| p.is_dir())
-        .ok_or_else(|| "Hedef dizin bulunamadı.".to_string())?;
+        .ok_or_else(|| i18n::tr("Hedef dizin bulunamadı."))?;
     let tmp = parent.join(format!(
         ".{name}.abrek-tmp-{}-{}",
         std::process::id(),
@@ -486,11 +623,11 @@ pub fn write_export_file(path: &Path, content: &str, overwrite: bool) -> Result<
     }
     if let Err(e) = fs::write(&tmp, data) {
         let _ = fs::remove_file(&tmp);
-        return Err(format!("Dosya yazılamadı: {e}"));
+        return Err(format!("{}: {e}", i18n::tr("Dosya yazılamadı")));
     }
     if let Err(e) = fs::rename(&tmp, path) {
         let _ = fs::remove_file(&tmp);
-        return Err(format!("Dosya kaydedilemedi: {e}"));
+        return Err(format!("{}: {e}", i18n::tr("Dosya kaydedilemedi")));
     }
     Ok(())
 }
@@ -563,5 +700,92 @@ mod tests {
         assert!(is_valid_filename("rapor-1.txt"));
         assert!(!is_valid_filename("a/b"));
         assert!(write_export_file(Path::new("/"), "x", true).is_err());
+    }
+
+    #[test]
+    fn open_input_resolves_names_paths_and_tilde() {
+        let dir = temp_dir("open-input");
+        let sub = dir.join("alt");
+        let home = dir.join("ev");
+        fs::create_dir_all(&sub).unwrap();
+        fs::create_dir_all(&home).unwrap();
+        let csv = sub.join("log.csv");
+        fs::write(&csv, "fps\n1\n").unwrap();
+        let txt = dir.join("not.txt");
+        fs::write(&txt, "x").unwrap();
+        let canonical_csv = fs::canonicalize(&csv).unwrap();
+        let canonical_sub = fs::canonicalize(&sub).unwrap();
+
+        assert_eq!(
+            resolve_open_path("  ", &dir, false, Some(&home)),
+            OpenTarget::Empty
+        );
+        let canonical_txt = fs::canonicalize(&txt).unwrap();
+        assert_eq!(
+            resolve_open_path("not.txt", &dir, false, Some(&home)),
+            OpenTarget::NotCsv(canonical_txt.clone())
+        );
+        assert_eq!(
+            resolve_open_path("not.txt", &dir, true, Some(&home)),
+            OpenTarget::File(canonical_txt)
+        );
+        assert_eq!(
+            resolve_open_path("alt/log.csv", &dir, false, Some(&home)),
+            OpenTarget::File(canonical_csv.clone())
+        );
+        assert_eq!(
+            resolve_open_path(&csv.to_string_lossy(), &dir, false, Some(&home)),
+            OpenTarget::File(canonical_csv.clone())
+        );
+        assert_eq!(
+            resolve_open_path("alt", &dir, false, Some(&home)),
+            OpenTarget::Dir(canonical_sub.clone())
+        );
+        assert_eq!(
+            resolve_open_path("yok.csv", &dir, false, Some(&home)),
+            OpenTarget::Missing(dir.join("yok.csv"))
+        );
+        fs::write(home.join("ev.csv"), "x").unwrap();
+        assert_eq!(
+            resolve_open_path("~/ev.csv", &dir, false, Some(&home)),
+            OpenTarget::File(fs::canonicalize(home.join("ev.csv")).unwrap())
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn open_input_selects_and_navigates_without_touching_ui() {
+        let dir = temp_dir("open-submit");
+        let sub = dir.join("alt");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(sub.join("log.csv"), "x").unwrap();
+        let mut dlg = FileDialog::default();
+        dlg.open_csv(Some(&dir));
+        assert_eq!(dlg.filename, "");
+        // Dizin yazılınca gezinir.
+        dlg.filename = "alt".to_string();
+        assert_eq!(dlg.submit_open_input(), None);
+        assert_eq!(dlg.dir, fs::canonicalize(&sub).unwrap());
+        assert_eq!(dlg.filename, "");
+        assert!(dlg.error.is_empty());
+        // Dosya adı yazılınca seçilir.
+        dlg.filename = "log.csv".to_string();
+        let picked = dlg.submit_open_input().expect("dosya seçilmeli");
+        assert_eq!(picked, fs::canonicalize(sub.join("log.csv")).unwrap());
+        // Eksik dosya hata verir, seçmez.
+        dlg.filename = "yok.csv".to_string();
+        assert_eq!(dlg.submit_open_input(), None);
+        assert!(dlg.error.contains("bulunamadı"), "hata: {}", dlg.error);
+        // CSV dışı dosya show_all kapalıyken reddedilir.
+        fs::write(sub.join("not.txt"), "x").unwrap();
+        dlg.filename = "not.txt".to_string();
+        assert_eq!(dlg.submit_open_input(), None);
+        assert!(dlg.error.contains("CSV"), "hata: {}", dlg.error);
+        dlg.show_all = true;
+        assert_eq!(
+            dlg.submit_open_input(),
+            Some(fs::canonicalize(sub.join("not.txt")).unwrap())
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }

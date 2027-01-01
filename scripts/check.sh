@@ -40,6 +40,15 @@ export ABREK_STATE_DIR="$SMOKE_DIR/state"
 
 "$BIN" --version | grep -Fq "$VERSION"
 "$BIN" --help | grep -Fq -- "--game"
+# Gizli süreç dışı gözetmen kipi geçersiz PID ile yan etkisiz 2 döndürür.
+set +e
+"$BIN" --session-watchdog 0 >/dev/null 2>&1
+WD_RC=$?
+set -e
+[ "$WD_RC" -eq 2 ] || {
+    echo "[check] HATA: --session-watchdog 0 çıkış kodu $WD_RC (beklenen 2)" >&2
+    exit 1
+}
 "$BIN" --doctor --json >/dev/null || true
 "$OYUNMODU" --version | grep -Fq "$VERSION"
 for needle in kesif kiyasla oturum geri-al olc run irq; do

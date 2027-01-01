@@ -5,7 +5,7 @@ aracının Rust portu. Orijinal Python/PySide6 **Abrek Optimizer v0.5.1** sürü
 davranışını ve sekme yapısını `eframe/egui` tabanlı Rust uygulaması ve ölçüm tabanlı
 `oyunmodu` komut satırı aracıyla sunar.
 
-- Sürüm: **0.6.1** (`Cargo.toml`)
+- Sürüm: **0.6.2** (`Cargo.toml`)
 - Lisans: GPL-3.0-or-later (`LICENSE`)
 - Platform: Linux (X11 veya Wayland)
 - Arayüz dili: Türkçe / İngilizce (uygulama içinden değiştirilebilir)
@@ -34,10 +34,16 @@ davranışını ve sekme yapısını `eframe/egui` tabanlı Rust uygulaması ve 
   **Oturumlar** (2. aşama kayıtları ve onaylı root geri alma), **CPU İzolasyonu**
   (5. aşama plan + geçici systemd kapsamı; canlı çıktı ve Durdur) ve
   **IRQ Yönlendirme** (6. aşama plan + onaylı root uygulaması; isteğe bağlı
-  sarmalanan komutla otomatik geri alma).
+  sarmalanan komutla otomatik geri alma). Sistem Analizi ve tek log analizi raporları
+  metin/JSON olarak dışa aktarılabilir.
 - **Oyunlar**: 10 küratörlü oyun profili (`assets/games.json` olarak gömülü), Steam
   kütüphanesi taraması, oyun bazlı tweak/grafik ayarları, shader önbelleği analizi,
   başlatma seçenekleri oluşturucu ve doğrulayıcı.
+- **Arka plan işlemleri**: ana pencerede root gerektiren veya uzun süren işlemler
+  (paket kaldırma, bağımlılık sorgusu, otomatik kaldırma, paket önbelleği, servis
+  aç/kapat, güç profili, profil/tweak/öneri uygulama, temizlik, snapshot geri yükleme
+  ve son işlemi geri alma) tek arka plan yuvasında çalışır; arayüz beklemez, alt
+  çubukta etiket ve süre gösterilir, iş sürerken kapatma ertelenir.
 - **Geçmiş**: işlem günlüğü (`history.jsonl`).
 - **Rapor / Doctor**: sistem sağlık denetimi (insan okunur ve JSON çıktısı), güncelleme
   denetimi, uygulama günlüğü.
@@ -318,12 +324,19 @@ oyunmodu irq uygula --cpular 8-11 --uygula -- ./oyun  # Komut boyunca uygula, ot
 Aynı çekirdek API'ler `src/ui/oyunmodu_panels.rs` içindeki egui panelleriyle de
 kullanılabilir:
 
+- **Sistem Analizi**: 0. aşama keşif raporunu gösterir; `JSON görünümü` kutusu ve
+  `Raporu dışa aktar...` düğmesiyle metin veya JSON olarak kaydedilebilir (önerilen ad
+  `sistem-analizi.<uzantı>`).
 - **Kıyaslama**: turları listeler, yeni tur başlatır, temel/aday koşusu ekler, ön veya
   doğrulama raporunu üretir (metin/JSON, nihai karar ve gerekçeler) ve tek log analizi
-  yapar. MangoHud CSV yolu için `Gözat...` dosya seçici (CSV filtresi, dizin gezinme,
-  gizli dosyaları gösterme) ve rapor için `Raporu dışa aktar...` (JSON/metin; atomik
-  yazma, var olan dosya için açık üzerine yazma onayı) bulunur. Tur/rapor/analiz işleri
-  arka plan iş parçacığındadır; arayüz bloklanmaz.
+  yapar. Tek log analizinde `JSON görünümü` ve `Raporu dışa aktar...` (önerilen ad
+  `<log>-analiz.<uzantı>`) bulunur. MangoHud CSV yolu için `Gözat...` dosya seçici
+  (CSV filtresi, dizin gezinme, gizli dosyaları gösterme) ve raporda olduğu gibi
+  dosya seçicide de JSON/metin dışa aktarma (atomik yazma, var olan dosya için açık
+  üzerine yazma onayı) vardır. Açma kipinde listeden tıklamanın yanı sıra
+  `Dosya adı veya yolu:` alanına göreli ad, mutlak yol veya `~/` ile başlayan yol
+  yazılıp `Seç`/Enter ile de dosya açılabilir; dizin yazılırsa o dizine girilir.
+  Tur/rapor/analiz işleri arka plan iş parçacığındadır; arayüz bloklanmaz.
 - **Gözlem**: aralık, süre, etiket ve arşivleme seçenekleriyle salt okunur örnekleme;
   isteğe bağlı **gözlemlenecek komut** alanı doldurulursa süre yok sayılır, komut
   yakalanan stdout/stderr çıktısıyla çalıştırılır ve örnekleme komut bitene kadar
@@ -347,9 +360,14 @@ kullanılabilir:
   boş bırakılırsa değişiklikler Oturumlar sekmesinden geri alınana kadar etkin kalır.
 - **Kapatma koruması**: root işlemi, oturum geri alma veya sarmalanan komut sürerken
   pencere kapatma isteği ertelenir; çalışan komutlara durma isteği gönderilir ve
-  otomatik geri alma tamamlanınca pencere kapatılabilir. Süreç zorla sonlandırılırsa
-  (`SIGKILL`) oturum sahipsiz kalır; Oturumlar sekmesinden veya
-  `oyunmodu geri-al --oturum <kimlik> --uygula` ile geri alınır.
+  otomatik geri alma tamamlanınca pencere kapatılabilir.
+- **Süreç dışı oturum gözetmeni**: GUI açılışta `--session-watchdog <pid>` gizli
+  kipiyle kendisini izleyen ayrı oturumlu bir yardımcı süreç başlatır. GUI `SIGKILL`
+  ile öldürülür veya çökerse bu gözetmen sahipsiz (`stale`) IRQ oturumlarını kayıtlı
+  eski değerlerine geri almaya çalışır (`privops`; root onayı istenebilir). Geri alma
+  başarısız olursa oturum etkin kalır ve hata notu düşülür; Oturumlar sekmesinden veya
+  `oyunmodu geri-al --oturum <kimlik> --uygula` ile elle tekrar denenebilir. Komut
+  sarmalamadan elle açılan (PID'siz) oturumlara gözetmen dokunmaz.
 
 ## Ayrıcalıklı İşlem Modeli (privhelper)
 
@@ -412,8 +430,8 @@ ortam değişkenleriyle izole edilebilir.
 | `core/update.py` | `core/update.rs` |
 | `core/gameopt/*` | `core/gameopt/*` (models, helpers, detect, commands, recommendations) |
 | `core/games/*` | `core/games/*` (models, library, cache, tweaks, launch) |
-| `ui/*` | `ui/main_window.rs`, `ui/theme.rs`, `ui/oyunmodu_panels.rs` (egui) |
-| — (yeni) | `oyunmodu/` (`topology`, `irq`, `discover`, `bench`, `session`, `watchdog`, `monitor`, `isolate`, `irqroute`) + `bin/oyunmodu.rs` |
+| `ui/*` | `ui/main_window.rs`, `ui/theme.rs`, `ui/oyunmodu_panels.rs`, `ui/file_dialog.rs`, `ui/bg.rs`, `ui/bg_ops.rs` (egui) |
+| — (yeni) | `oyunmodu/` (`topology`, `irq`, `discover`, `bench`, `session`, `watchdog`, `supervisor`, `monitor`, `isolate`, `irqroute`) + `bin/oyunmodu.rs` |
 | `privhelper.py` | `assets/privhelper.py` (Rust portu; `irq_affinity` geri alma işlemi eklendi) |
 
 ## Testler ve CI
@@ -440,7 +458,10 @@ bash scripts/check.sh         # kabuk sözdizimi + fmt + clippy + test + Python 
   tahrif edilmiş log dışlama ve doğrulama turu akışını; `session`/`irqroute` testleri
   oturum kaydı, sahipsiz tespiti, geri alma/geri yükleme kuyruğu, IRQ seçimi, paylaşımlı
   hat atlama, uygulama hatasında otomatik geri alma ve geri alma yürütücüsünü;
-  `watchdog` testleri `RestoreOnce` tekilliğini ve korumalı komut akışını; ayrıca
+  `watchdog` testleri `RestoreOnce` tekilliğini ve korumalı komut akışını;
+  `supervisor` testleri sahipsiz oturumların seçilip geri alınmasını, etkin/elle
+  oturumlara dokunulmamasını ve başarısız geri almanın oturumu etkin bırakıp tekrar
+  denenebilmesini; ayrıca
   `tests/watchdog_signal.rs` (`harness = false`, tek iş parçacıklı yardımcı süreçle)
   `SIGTERM`/`SIGINT`/`SIGHUP` sinyallerinde çocuğun sonlandığını, geri almanın tam bir
   kez çalıştığını ve sarmalayıcının sinyalle/`128+sinyal` ile çıktığını doğrular;
@@ -452,9 +473,15 @@ bash scripts/check.sh         # kabuk sözdizimi + fmt + clippy + test + Python 
   plan oturum geri almayı, sarmalanmış gözlem komutunun çıktı/çıkış kodunu, izolasyon
   canlı çıktısı ve `Durdur` ile süreç grubu sonlandırmayı, sarmalanmış IRQ komutunun
   normal çıkışta ve iptalde otomatik geri alınmasını, kapatma korumasını ve dosya
-  penceresinin başsız çizimini doğrular; `file_dialog` testleri atomik dışa aktarmayı,
-  üzerine yazma korumasını, CSV filtresi/sembolik bağlantı listelemeyi ve dosya adı
-  doğrulamasını sınar; `isolate` testleri CPU bölümleme, systemd sürüm
+  penceresinin başsız çizimini, Sistem Analizi ve tek log analizi dışa aktarma
+  pencerelerini doğrular; `main_window` testleri `BgOutcome` uygulamasını, yanlış boyut
+  listesinin yok sayılmasını, tek arka plan yuvasının ikinci işi reddetmesini ve
+  tamamlanan işin sonucunun uygulanmasını; `bg`/`bg_ops` testleri tek kanal/yuvayı,
+  adım yürütme ve geri alma akışını, snapshot zorunluluğunu ve servis/temizlik
+  sonuçlarını; `file_dialog` testleri atomik dışa aktarmayı, üzerine yazma korumasını,
+  CSV filtresi/sembolik bağlantı listelemeyi, açma kipinde ad/yol/`~/` çözümlemeyi,
+  dizine geçmeyi ve dosya adı doğrulamasını sınar; `i18n` testi İngilizce sözlükte
+  dinamik yer tutucu çevirisini; `isolate` testleri CPU bölümleme, systemd sürüm
   ayrıştırma ve kapsam argv'sini geçici durum dizinlerinde (`ABREK_STATE_DIR`) sınar;
   testler sistem ayarı değiştirmez ve gerçek root çağırmaz.
 - `tests/test_privhelper.py`: `assets/privhelper.py` içindeki `irq_affinity` doğrulayıcı
