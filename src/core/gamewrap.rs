@@ -14,6 +14,7 @@
 use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::io::{Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -86,6 +87,52 @@ struct PendingSession {
 
 fn pending_file() -> PathBuf {
     paths::state_dir().join("pending-game-session.json")
+}
+
+/// Aynı dizinde geçici dosyaya yazıp `rename` ile atomik olarak hedefe taşır.
+fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| "hedef dizin bulunamadı".to_string())?;
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| "geçersiz dosya adı".to_string())?;
+    let tmp = parent.join(format!(
+        ".{}.{}.{}.tmp",
+        file_name,
+        std::process::id(),
+        chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+    ));
+    let result = (|| -> std::io::Result<()> {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&tmp, path)?;
+        if let Ok(dir) = fs::File::open(parent) {
+            let _ = dir.sync_all();
+        }
+        Ok(())
+    })();
+    if let Err(e) = result {
+        let _ = fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    Ok(())
+}
+
+fn write_pending_session(pending: &PendingSession) -> Result<(), String> {
+    let path = pending_file();
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let text = serde_json::to_string(pending).map_err(|e| e.to_string())?;
+    write_atomic(&path, text.as_bytes())
 }
 
 fn default_log(msg: &str) {
@@ -224,9 +271,27 @@ pub fn split_commands(commands: &[PrivCommand]) -> SplitCommands {
                     }
                 }
             }
-            "scx_set" | "scx_stop" => {
+            "scx_set" | "scx_stop" | "scx_restart" => {
                 out.restore_cats.insert("scx".to_string());
             }
+            "pipewire_rt" => {
+                out.restore_cats.insert("pipewire_rt".to_string());
+            }
+            "zram_setup" => {
+                out.restore_cats.insert("zram".to_string());
+            }
+            "config_restore" => match op.get("file").and_then(|v| v.as_str()) {
+                Some("scx_loader") => {
+                    out.restore_cats.insert("scx".to_string());
+                }
+                Some("zram_generator") => {
+                    out.restore_cats.insert("zram".to_string());
+                }
+                Some("pipewire_rt") => {
+                    out.restore_cats.insert("pipewire_rt".to_string());
+                }
+                _ => {}
+            },
             "service" if op.get("unit").and_then(|v| v.as_str()) == Some("scx_loader.service") => {
                 // scx_loader servis değişikliği scx kategorisiyle geri alınır
                 out.restore_cats.insert("scx".to_string());
@@ -591,7 +656,9 @@ pub fn run_game_wrapper_with(
         }
     }
 
-    // Çökme durumunda `--recover` için bekleyen oturum işaretçisi.
+    // Çökme durumunda `--recover` için bekleyen oturum işaretçisi. Kayıt
+    // güvenilir biçimde yazılamazsa ayarlar uygulanmaz; oyun yine başlatılır.
+    let mut pending_ok = true;
     if let Some(snap) = &snapshot {
         let pending = PendingSession {
             appid,
@@ -600,12 +667,22 @@ pub fn run_game_wrapper_with(
             applied_changed: true,
             ts: chrono::Utc::now().timestamp() as f64,
         };
-        if let Some(parent) = pending_file().parent() {
-            let _ = fs::create_dir_all(parent);
+        if let Err(e) = write_pending_session(&pending) {
+            pending_ok = false;
+            log(&format!(
+                "uyarı: kurtarma kaydı yazılamadı: {}; oyun ayarları uygulanmadan başlatılıyor",
+                e
+            ));
         }
-        if let Ok(text) = serde_json::to_string(&pending) {
-            let _ = fs::write(pending_file(), text);
+    }
+    if !pending_ok {
+        if let Some(snap) = snapshot.take() {
+            let _ = snapshot::delete_snapshot(&snap.name);
         }
+        cmds.clear();
+        ops.clear();
+        user_cmds.clear();
+        restore_cats.clear();
     }
     history::record(
         "gamewrap_start",
@@ -634,6 +711,24 @@ pub fn run_game_wrapper_with(
         applied_changed = changed_user || changed_ops;
         if !(ok_user && ok_ops) {
             log("uyarı: bazı oyun ayarları uygulanamadı; uygulananlar çıkışta geri alınacak");
+        }
+    }
+    // Uygulama bitti; bekleyen kayıttaki `applied_changed` alanını gerçek
+    // sonuçla güncelle. Yazma başarısız olursa önceki (muhafazakâr: true)
+    // kayıt korunur ve kurtarma yine snapshot'ı geri yükler.
+    if let Some(snap) = &snapshot {
+        let updated = PendingSession {
+            appid,
+            snapshot: snap.name.clone(),
+            restore_cats: restore_cats.iter().cloned().collect(),
+            applied_changed,
+            ts: chrono::Utc::now().timestamp() as f64,
+        };
+        if let Err(e) = write_pending_session(&updated) {
+            log(&format!(
+                "uyarı: kurtarma kaydı güncellenemedi ({}); önceki kayıt korunuyor",
+                e
+            ));
         }
     }
 
@@ -689,13 +784,22 @@ pub fn recover_pending_session() -> RecoverResult {
             snapshot: String::new(),
         };
     }
-    let text = fs::read_to_string(&pending).unwrap_or_default();
+    let text = match fs::read_to_string(&pending) {
+        Ok(t) => t,
+        Err(_) => {
+            // Okunamayan kaydı silme; inceleme/kurtarma için korunur.
+            return RecoverResult {
+                status: "failed".into(),
+                snapshot: String::new(),
+            };
+        }
+    };
     let parsed: PendingSession = match serde_json::from_str(&text) {
         Ok(p) => p,
         Err(_) => {
-            let _ = fs::remove_file(&pending);
+            // Bozuk kaydı silme; snapshot bilgisi kaybolmasın.
             return RecoverResult {
-                status: "cleared".into(),
+                status: "failed".into(),
                 snapshot: String::new(),
             };
         }
@@ -710,8 +814,8 @@ pub fn recover_pending_session() -> RecoverResult {
     let snap = match snapshot::load_snapshot(&parsed.snapshot) {
         Ok(s) => s,
         Err(_) => {
-            // snapshot yok: bekleyen işaretçiyi temizle
-            let _ = fs::remove_file(&pending);
+            // Snapshot bulunamadı: geri yükleme yapılamaz. Bekleyen kaydı
+            // silme; kullanıcı snapshot'ı geri getirebilir veya kaydı inceleyebilir.
             return RecoverResult {
                 status: "failed".into(),
                 snapshot: parsed.snapshot,
@@ -1085,21 +1189,175 @@ mod tests {
         assert!(!pending_file().exists());
         assert!(snapshot::load_snapshot("auto_test_recover").is_err());
 
-        // snapshot yok => failed, pending temizlenir
-        fs::write(
-            pending_file(),
-            serde_json::to_string(&PendingSession {
-                appid: 730,
-                snapshot: "yok_boyle".into(),
-                ..Default::default()
-            })
-            .unwrap(),
-        )
+        // snapshot yok => failed; bekleyen kayıt incelenmek üzere korunur
+        let missing = serde_json::to_string(&PendingSession {
+            appid: 730,
+            snapshot: "yok_boyle".into(),
+            ..Default::default()
+        })
         .unwrap();
+        fs::write(pending_file(), &missing).unwrap();
         let res = recover_pending_session();
         assert_eq!(res.status, "failed");
         assert_eq!(res.snapshot, "yok_boyle");
-        assert!(!pending_file().exists());
+        assert!(pending_file().is_file(), "bekleyen kayıt korunmalı");
+        assert_eq!(fs::read_to_string(pending_file()).unwrap(), missing);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recover_pending_session_preserves_corrupt_or_unreadable_record() {
+        let _lock = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = temp_dir("recover-corrupt");
+        let _guard = EnvGuard::set(&[("ABREK_STATE_DIR", dir.to_string_lossy().to_string())]);
+        fs::create_dir_all(&dir).unwrap();
+
+        // Bozuk JSON: kayıt silinmez, failed bildirilir.
+        let corrupt = "{bozuk json";
+        fs::write(pending_file(), corrupt).unwrap();
+        let res = recover_pending_session();
+        assert_eq!(res.status, "failed");
+        assert!(res.snapshot.is_empty());
+        assert!(pending_file().is_file(), "bozuk kayıt korunmalı");
+        assert_eq!(fs::read_to_string(pending_file()).unwrap(), corrupt);
+
+        // Okunamayan kayıt (dizin): silinmez, failed bildirilir.
+        fs::remove_file(pending_file()).unwrap();
+        fs::create_dir_all(pending_file()).unwrap();
+        let res = recover_pending_session();
+        assert_eq!(res.status, "failed");
+        assert!(pending_file().is_dir(), "okunamayan kayıt korunmalı");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn save_profile_for_appid(appid: i64, governor: &str) {
+        let mut profiles = std::collections::BTreeMap::new();
+        profiles.insert(
+            appid.to_string(),
+            prof::Profile {
+                name: format!("Test {}", appid),
+                governor: governor.into(),
+                ..Default::default()
+            },
+        );
+        prof::save_all(&profiles).unwrap();
+    }
+
+    #[test]
+    fn wrapper_pending_record_is_written_before_game_and_cleaned_after() {
+        let _lock = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = temp_dir("pending-ok");
+        let state = dir.join("state");
+        fs::create_dir_all(&state).unwrap();
+        let _guard = EnvGuard::set(&[
+            ("ABREK_STATE_DIR", state.to_string_lossy().to_string()),
+            (
+                "ABREK_CONFIG_DIR",
+                dir.join("config").to_string_lossy().to_string(),
+            ),
+            (
+                "ABREK_PRIVHELPER",
+                dir.join("olmayan-yardimci").to_string_lossy().to_string(),
+            ),
+        ]);
+        save_profile_for_appid(555555, "performance");
+        let captured = dir.join("captured-pending.json");
+        let pending = state.join("pending-game-session.json");
+        let logs: Arc<std::sync::Mutex<Vec<String>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let logs2 = logs.clone();
+        let log: LogFn = Arc::new(move |m: &str| logs2.lock().unwrap().push(m.to_string()));
+        let st = go::Status {
+            cpu_governor: "powersave".into(),
+            ..Default::default()
+        };
+        let rc = run_game_wrapper_with(
+            555555,
+            &[
+                "/bin/sh".to_string(),
+                "-c".to_string(),
+                "if [ -s \"$1\" ]; then cp \"$1\" \"$2\"; exit 0; else exit 9; fi".to_string(),
+                "sh".to_string(),
+                pending.to_string_lossy().to_string(),
+                captured.to_string_lossy().to_string(),
+            ],
+            log,
+            Some(&st),
+        );
+        assert_eq!(
+            rc, 0,
+            "oyun çalışırken bekleyen oturum kaydı yazılmış olmalı"
+        );
+        let copied = fs::read_to_string(&captured).unwrap();
+        let pending_json: Value = serde_json::from_str(&copied).unwrap();
+        assert_eq!(pending_json["appid"], 555555);
+        let snap_name = pending_json["snapshot"].as_str().unwrap();
+        assert!(!snap_name.is_empty());
+        // Başarılı çıkışta kayıt ve snapshot temizlenir; geçici dosya kalmaz.
+        assert!(!pending.exists());
+        assert!(snapshot::load_snapshot(snap_name).is_err());
+        let leftovers: Vec<String> = fs::read_dir(&state)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "geçici dosyalar kaldı: {leftovers:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wrapper_does_not_apply_settings_when_pending_record_cannot_be_written() {
+        let _lock = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = temp_dir("pending-fail");
+        let state = dir.join("state");
+        // Kayıt yolunda dizin var: atomik yazma/rename başarısız olur.
+        fs::create_dir_all(state.join("pending-game-session.json")).unwrap();
+        let _guard = EnvGuard::set(&[
+            ("ABREK_STATE_DIR", state.to_string_lossy().to_string()),
+            (
+                "ABREK_CONFIG_DIR",
+                dir.join("config").to_string_lossy().to_string(),
+            ),
+            (
+                "ABREK_PRIVHELPER",
+                dir.join("olmayan-yardimci").to_string_lossy().to_string(),
+            ),
+        ]);
+        save_profile_for_appid(555556, "performance");
+        let logs: Arc<std::sync::Mutex<Vec<String>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let logs2 = logs.clone();
+        let log: LogFn = Arc::new(move |m: &str| logs2.lock().unwrap().push(m.to_string()));
+        let st = go::Status {
+            cpu_governor: "powersave".into(),
+            ..Default::default()
+        };
+        let rc = run_game_wrapper_with(
+            555556,
+            &[
+                "/bin/sh".to_string(),
+                "-c".to_string(),
+                "exit 0".to_string(),
+            ],
+            log,
+            Some(&st),
+        );
+        assert_eq!(rc, 0, "kayıt hatasına rağmen oyun başlatılmalı");
+        let logs = logs.lock().unwrap();
+        assert!(
+            logs.iter().any(|m| m.contains("kurtarma kaydı yazılamadı")),
+            "uyarı loglanmalı: {logs:?}"
+        );
+        assert!(
+            !logs
+                .iter()
+                .any(|m| m.contains("ayrıcalıklı işlem uygulanıyor")),
+            "ayarlar uygulanmamalı: {logs:?}"
+        );
+        assert!(state.join("pending-game-session.json").is_dir());
+        assert!(
+            snapshot::list_snapshots().is_empty(),
+            "uygulanmayan iş için snapshot bırakılmamalı"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

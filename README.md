@@ -23,7 +23,9 @@ davranışını ve sekme yapısını `eframe/egui` tabanlı Rust uygulaması ve 
   override dosyası (`Hidden=true`) desteği.
 - **Performans**: anlık CPU/bellek/disk/ağ/GPU ölçümleri, süreç listesi, FPS log
   karşılaştırma.
-- **Oyun Modu**: rekabetçi FPS önerileri, CPU governor/EPP/güç profili, swappiness/THP/
+- **Oyun Modu**: rekabetçi FPS önerileri (her öneri **Oturumluk** / **Kalıcı** / **Bilgi**
+  kapsamıyla ve yeniden başlatma davranışıyla işaretlenir; oturumluk ve kalıcı öneriler
+  ayrı düğmelerle uygulanır), CPU governor/EPP/güç profili, swappiness/THP/
   max_map_count, TCP BBR + fq, AMD GPU seviyesi, AMD X3D, KWin tearing/latency, scx
   scheduler, servis yönetimi, profil ve snapshot işlemleri (kısmi geri yükleme, son
   işlemi geri alma, önce/sonra farkı). `oyunmodu` alt sekmeleri: **Sistem Analizi**
@@ -324,6 +326,19 @@ oyunmodu irq uygula --cpular 8-11 --uygula -- ./oyun  # Komut boyunca uygula, ot
 Aynı çekirdek API'ler `src/ui/oyunmodu_panels.rs` içindeki egui panelleriyle de
 kullanılabilir:
 
+- **Öneriler**: her öneri renkli kapsam rozetiyle (`Oturumluk`, `Kalıcı`, `Bilgi`)
+  gösterilir ve açıklamasında yeniden başlatmada sıfırlanıp korunacağı yazılıdır.
+  `Oturumluk önerileri uygula` yalnızca bu oturumda geçerli ayarları (governor, EPP,
+  X3D, NVIDIA PowerMizer, AMD GPU seviyesi, THP), `Kalıcı önerileri uygula` ise
+  yapılandırmaya yazılan ayarları (PPD profili/servisi, scx, BBR, swappiness,
+  max_map_count, ananicy servisi, KWin, zram, PipeWire RT, oyun araçları) uygular;
+  komutu olan her karttaki `Bu öneriyi uygula` düğmesi yalnızca o öneriyi uygular. Uygulama
+  öncesi otomatik snapshot zorunludur; snapshot alınamazsa hiçbir komut çalışmaz.
+  Özet sekmesi oturumluk/kalıcı/bilgi sayılarını gösterir. Sekmelerdeki hızlı sistem
+  ayarı düğmeleri (governor, EPP, güç profili, swappiness, THP, BBR, max_map_count,
+  AMD GPU, scx, KWin, zram, PipeWire RT gibi) da aynı snapshot zorunlu akıştan geçer;
+  başarısızlıkta otomatik geri alınır. NVIDIA PowerMizer, paket kurulumu ve shader
+  cache ortamı dosyası kullanıcı komutu olarak doğrudan çalışır.
 - **Sistem Analizi**: 0. aşama keşif raporunu gösterir; `JSON görünümü` kutusu ve
   `Raporu dışa aktar...` düğmesiyle metin veya JSON olarak kaydedilebilir (önerilen ad
   `sistem-analizi.<uzantı>`).
@@ -383,12 +398,35 @@ komutları yanlarında yapılandırılmış `ops` listesiyle taşır ve `pkexec`
 - `ABREK_PRIVHELPER` ortam değişkeni yalnızca geliştirme/test amacıyla özel bir yardımcı
   yolu belirtmek için kullanılabilir (root sahiplik doğrulaması bu yolda yapılmaz).
 - **IRQ geri alma işlemi (`irq_affinity`)**: `oyunmodu` oturumlarının eski IRQ CPU
-  listelerini geri yazmak için eklenen tek yeni işlemdir. IRQ numarası 1–65535 aralığında
+  listelerini geri yazmak için eklenen işlemdir. IRQ numarası 1–65535 aralığında
   olmalı, CPU listesi kanonik biçimde (`0-3,8` gibi; boşluksuz, artan aralıklar, en fazla
   128 karakter / 4096 aralık / 8192 CPU) verilmeli ve yalnızca `/sys/devices/system/cpu/online`
   içindeki çevrimiçi CPU'ları içermelidir. Hedef `/proc/irq/<N>/smp_affinity_list`
   sembolik bağlantı değilse ve mevcutsa yazılır; dosya yoksa veya doğrulama başarısızsa
   işlem reddedilir. Tüm istekler yine çalıştırılmadan önce toplu doğrulanır (fail-closed).
+- **Yapılandırma yazımı ve geri alma (`config_restore`, `scx_set`, `scx_restart`,
+  `scx_stop`, `sysctl`, `sysctl_restore_files`, `zram_setup`, `pipewire_rt`)**: yönetilen
+  dosyalar (`/etc/scx_loader.toml`, `/etc/systemd/zram-generator.conf`,
+  `/etc/security/limits.d/95-pipewire-rt.conf`, Abrek sysctl dosyaları) aynı dizinde
+  geçici dosya + `fsync` + atomik `rename` ile yazılır; sembolik bağlantı hedefleri
+  reddedilir, okuma hatası dosya yokluğu sayılmaz. İlk değişiklikten önce önceki
+  içerik/yokluk durumu `/var/lib/abrek-optimizer/config-backups/<id>.json` altına
+  yedeklenir; snapshot yönetilen dosyaların içeriğini ve var/yok durumunu birebir
+  kaydeder ve geri yükler. `scx_set` öncesi çekirdek `sched_ext` desteği ve scheduler
+  ikilisi doğrulanır; servis başlatma/doğrulama başarısız olursa önceki yapılandırma ve
+  servis etkin/aktif durumu geri getirilir. Snapshot ayrıca `scx_loader.service`
+  etkinlik durumunu kaydeder; geri yükleme önceden devre dışı olan servisi
+  etkinleştirmez. zram ve PipeWire geri yüklemesi yapılandırma dosyasını birebir geri
+  yazar; çalışan zram aygıtı bir sonraki yeniden başlatmada eski yapılandırmayla
+  oluşur, kullanıcının `audio` grup üyeliği geri alınmaz (ses erişimini bozmamak için).
+- **Zaman aşımı ve kurtarma kaydı**: ayrıcalıklı komutlar kendi süreç grubunda başlatılır;
+  zaman aşımında/hatada tüm grup `SIGKILL` ile sonlandırılır, okuyucu iş parçacıkları
+  birleştirilir ve sonuç kodu 124 döner. Oyun sarmalayıcısının bekleyen oturum kaydı
+  (`pending-game-session.json`) atomik yazılır; yazılamazsa ayarlar uygulanmadan oyun
+  başlatılır. Bozuk/okunamayan kayıt veya snapshot'ı bulunamayan kayıt silinmez,
+  `failed` olarak korunur ve kullanıcıya bildirilir.
+- **`/tmp` temizliği (`clean_tmp`)**: `find` sıfırdan farklı kodla dönerse kısmi temizlik
+  hatası bildirilir; sessiz başarı varsayılmaz.
 
 Yardımcı bulunamazsa veya `pkexec` yoksa ayrıcalıklı işlemler hata mesajıyla durur;
 `install.sh --install-helper` (veya `--system-only`) ile kurulabilir.
@@ -432,7 +470,7 @@ ortam değişkenleriyle izole edilebilir.
 | `core/games/*` | `core/games/*` (models, library, cache, tweaks, launch) |
 | `ui/*` | `ui/main_window.rs`, `ui/theme.rs`, `ui/oyunmodu_panels.rs`, `ui/file_dialog.rs`, `ui/bg.rs`, `ui/bg_ops.rs` (egui) |
 | — (yeni) | `oyunmodu/` (`topology`, `irq`, `discover`, `bench`, `session`, `watchdog`, `supervisor`, `monitor`, `isolate`, `irqroute`) + `bin/oyunmodu.rs` |
-| `privhelper.py` | `assets/privhelper.py` (Rust portu; `irq_affinity` geri alma işlemi eklendi) |
+| `privhelper.py` | `assets/privhelper.py` (Rust portu; `irq_affinity`, `config_restore`, `scx_restart`/`scx_stop` ve atomik/yedekli yapılandırma yazımı eklendi) |
 
 ## Testler ve CI
 
@@ -484,10 +522,18 @@ bash scripts/check.sh         # kabuk sözdizimi + fmt + clippy + test + Python 
   dinamik yer tutucu çevirisini; `isolate` testleri CPU bölümleme, systemd sürüm
   ayrıştırma ve kapsam argv'sini geçici durum dizinlerinde (`ABREK_STATE_DIR`) sınar;
   testler sistem ayarı değiştirmez ve gerçek root çağırmaz.
-- `tests/test_privhelper.py`: `assets/privhelper.py` içindeki `irq_affinity` doğrulayıcı
-  ve işleyicisini sahte `/proc` + `/sys` dosya sistemiyle sınar (geçersiz IRQ/CPU listesi,
-  çevrimdışı CPU, eksik/sembolik bağlantılı dosya, yazma hatası, toplu doğrulama).
+- `tests/test_privhelper.py`: `assets/privhelper.py` içindeki `irq_affinity`, yönetilen
+  yapılandırma yazımı/geri yükleme (`config_restore`, yedekleme, sembolik bağlantı reddi,
+  başarısız atomik yazmada eski dosyanın korunması), `scx_set` ön doğrulaması ve
+  başarısızlıkta yapılandırma/servis geri alma, `scx_restart`/`scx_stop` etkinlik
+  durumu, sysctl okuma/yazma hatasında geri alma ve `/tmp` kısmi temizlik hatasını sahte
+  dosya sistemleri/mock'larla sınar; gerçek sistem ayarlarına dokunmaz.
   `PYTHONDONTWRITEBYTECODE=1 python3 tests/test_privhelper.py` ile çalıştırılır.
+- Rust testleri ayrıca snapshot yönetilen yapılandırma alanlarını (`ABREK_ETC_ROOT`
+  fikstür kökü), `scx_loader_enabled` geri yüklemesini, yönetilen yapılandırmaların
+  birebir geri yazılmasını, öneri kapsamlarını/yeniden başlatma açıklamalarını,
+  yazma hatasında bekleyen oturum kaydının uygulanmamasını ve bozuk kayıtların
+  korunmasını, ayrıcalıklı komut zaman aşımında süreç grubunun sonlandırılmasını sınar.
 - GitHub Actions iş akışı (`.github/workflows/ci.yml`): kabuk sözdizimi, `--locked`
   fmt/clippy/test, Python privhelper testleri, release derlemesi ve CLI duman testleri
   (`kesif`, `kiyasla`, `oturum`, `olc`, `run --plan`, `irq planla`).

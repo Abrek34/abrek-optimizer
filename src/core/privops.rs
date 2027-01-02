@@ -1,7 +1,10 @@
 use std::fs;
+use std::io::{Read, Write};
 use std::os::unix::fs::MetadataExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 pub const HELPER_VERSION: u32 = 1;
 pub const HELPER_MARKER: &str = "__ABREK_RESULT__ ";
@@ -158,6 +161,15 @@ pub fn auth_error_message(code: i32) -> String {
     }
 }
 
+fn kill_process_group(pid: i32) {
+    if pid > 0 {
+        unsafe {
+            libc::kill(-pid, libc::SIGKILL);
+            libc::kill(pid, libc::SIGKILL);
+        }
+    }
+}
+
 pub fn run_ops_sync(
     ops: &[serde_json::Value],
     timeout_secs: u64,
@@ -202,14 +214,21 @@ pub fn run_ops_sync_with(
         }
     };
     let req = build_request(ops, stop_on_error);
-    // Use std::process with piped stdin/stdout; no built-in timeout, so we do a simple approach.
-    let mut child = match Command::new(&pkexec)
-        .arg(&helper)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-    {
+    let mut cmd = Command::new(&pkexec);
+    cmd.arg(&helper)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    // Çocuğu kendi süreç grubunda başlat; zaman aşımında grupça sonlandırılır.
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::setpgid(0, 0) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
             return ExecResult {
@@ -219,37 +238,89 @@ pub fn run_ops_sync_with(
             }
         }
     };
-    if let Some(stdin) = child.stdin.as_mut() {
-        use std::io::Write;
-        let _ = stdin.write_all(req.as_bytes());
-    }
-    drop(child.stdin.take());
-    // Simple wait with timeout via a thread
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(child.wait_with_output());
+    let pid = child.id() as i32;
+    let stdout_handle = child.stdout.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = pipe.read_to_end(&mut buf);
+            buf
+        })
     });
-    let out = match rx.recv_timeout(std::time::Duration::from_secs(timeout_secs)) {
-        Ok(Ok(o)) => o,
-        Ok(Err(e)) => {
-            return ExecResult {
-                code: 127,
-                error: format!("Yardımcı başlatılamadı: {}", e),
-                ..Default::default()
-            }
+    let stderr_handle = child.stderr.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = pipe.read_to_end(&mut buf);
+            buf
+        })
+    });
+    // İstek yazımı da ayrı iş parçacığında: çocuk stdin'i okumazsa zaman aşımı
+    // yine de işler.
+    let stdin = child.stdin.take();
+    let req_bytes = req.into_bytes();
+    let stdin_handle = std::thread::spawn(move || {
+        if let Some(mut stdin) = stdin {
+            let _ = stdin.write_all(&req_bytes);
+            let _ = stdin.flush();
         }
-        Err(_) => {
-            return ExecResult {
-                code: 124,
-                error: "İşlem zaman aşımına uğradı.".into(),
-                ..Default::default()
+    });
+    let deadline = Instant::now() + Duration::from_secs(timeout_secs);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    // Zaman aşımında yalnızca doğrudan çocuğu değil, onun süreç
+                    // grubundaki tüm alt süreçleri de sonlandırıp çocuğu topla.
+                    kill_process_group(pid);
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    kill_process_group(pid);
+                    let _ = stdin_handle.join();
+                    if let Some(h) = stdout_handle {
+                        let _ = h.join();
+                    }
+                    if let Some(h) = stderr_handle {
+                        let _ = h.join();
+                    }
+                    return ExecResult {
+                        code: 124,
+                        error: "İşlem zaman aşımına uğradı.".into(),
+                        ..Default::default()
+                    };
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(e) => {
+                kill_process_group(pid);
+                let _ = child.kill();
+                let _ = child.wait();
+                kill_process_group(pid);
+                let _ = stdin_handle.join();
+                if let Some(h) = stdout_handle {
+                    let _ = h.join();
+                }
+                if let Some(h) = stderr_handle {
+                    let _ = h.join();
+                }
+                return ExecResult {
+                    code: 127,
+                    error: format!("Yardımcı başlatılamadı: {}", e),
+                    ..Default::default()
+                };
             }
         }
     };
-    let mut output = String::from_utf8_lossy(&out.stdout).to_string();
-    output.push_str(&String::from_utf8_lossy(&out.stderr));
+    let _ = stdin_handle.join();
+    let stdout = stdout_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    let stderr = stderr_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    let mut output = String::from_utf8_lossy(&stdout).to_string();
+    output.push_str(&String::from_utf8_lossy(&stderr));
     let parsed = parse_result(&output);
-    let code = out.status.code().unwrap_or(1);
+    let code = status.and_then(|s| s.code()).unwrap_or(1);
     let mut ok = code == 0;
     let mut results = Vec::new();
     let mut error = String::new();
@@ -476,6 +547,7 @@ mod tests {
         let slow = tmp.join("slow");
         make_exe(&slow, "#!/bin/sh\ncat >/dev/null\nsleep 5\nexit 0\n");
         let ops = [serde_json::json!({"op": "scx_stop"})];
+        let start = std::time::Instant::now();
         let res = run_ops_sync_with(
             &ops,
             1,
@@ -486,6 +558,41 @@ mod tests {
         assert!(!res.ok);
         assert_eq!(res.code, 124);
         assert!(res.error.contains("zaman aşımı"));
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(4),
+            "zaman aşımı beklenenden uzun sürdü: {:?}",
+            start.elapsed()
+        );
+
+        // Zaman aşımında alt süreç de sonlandırılmalı; aksi hâlde geç yan etki yazar.
+        let marker = tmp.join("gec-yan-etki");
+        let lingering = tmp.join("lingering");
+        make_exe(
+            &lingering,
+            &format!(
+                "#!/bin/sh\ncat >/dev/null\n( sleep 1.5; echo gec > '{}' ) &\nsleep 5\n",
+                marker.display()
+            ),
+        );
+        let start = std::time::Instant::now();
+        let res = run_ops_sync_with(
+            &ops,
+            1,
+            true,
+            Some("/h".into()),
+            Some(lingering.to_string_lossy().to_string()),
+        );
+        assert_eq!(res.code, 124);
+        std::thread::sleep(std::time::Duration::from_millis(900));
+        assert!(
+            !marker.exists(),
+            "zaman aşımından sonra alt süreç yan etki oluşturdu"
+        );
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(4),
+            "zaman aşımı sonrası bekleme çok uzun: {:?}",
+            start.elapsed()
+        );
 
         let res = run_ops_sync_with(&ops, 5, true, None, Some("/bin/true".into()));
         assert_eq!(res.code, 127);

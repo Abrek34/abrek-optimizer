@@ -192,12 +192,47 @@ systemctl status scx_loader.service --no-pager | head -5
         vec![serde_json::json!({"op":"scx_set","name":name,"mode":mode})],
     )
 }
+pub fn cmd_scx_restart() -> PrivCommand {
+    cmd_scx_restart_with(None)
+}
+
+/// scx_loader'ı önceki yapılandırmayla yeniden başlatır. `enabled`:
+/// `Some(true)` servisi etkinleştirip başlatır, `Some(false)` etkinleştirmeden
+/// başlatır, `None` eski davranıştır (etkinleştir + başlat).
+pub fn cmd_scx_restart_with(enabled: Option<bool>) -> PrivCommand {
+    let enable = match enabled {
+        Some(false) => "sudo systemctl restart scx_loader.service",
+        _ => "sudo systemctl enable --now scx_loader.service && sudo systemctl restart scx_loader.service",
+    };
+    let script = format!(
+        "{enable} && sleep 1 && echo 'scx_loader yeniden başlatıldı.' && (cat /sys/kernel/sched_ext/root/ops 2>/dev/null || echo '(scheduler henüz yüklenmedi)')"
+    );
+    let op = match enabled {
+        Some(v) => serde_json::json!({"op":"scx_restart","enabled":v}),
+        None => serde_json::json!({"op":"scx_restart"}),
+    };
+    PrivCommand::new(vec!["bash".into(), "-lc".into(), script], vec![op])
+}
+
 pub fn cmd_scx_stop() -> PrivCommand {
-    let script = "sudo systemctl disable --now scx_loader.service 2>/dev/null; for s in scx_bpfland scx_lavd scx_rusty scx_rustland scx_flash; do sudo pkill -x $s 2>/dev/null; done; echo 'scx kapatıldı.'";
-    PrivCommand::new(
-        vec!["bash".into(), "-lc".into(), script.into()],
-        vec![serde_json::json!({"op":"scx_stop"})],
-    )
+    cmd_scx_stop_with(None)
+}
+
+/// scx scheduler'ı durdurur. `enabled`: `Some(true)` servis etkin kalır
+/// (durdurulur, enable korunur), `Some(false)`/`None` servis kapatılır.
+pub fn cmd_scx_stop_with(enabled: Option<bool>) -> PrivCommand {
+    let service = match enabled {
+        Some(true) => "sudo systemctl stop scx_loader.service 2>/dev/null; sudo systemctl enable scx_loader.service 2>/dev/null",
+        _ => "sudo systemctl disable --now scx_loader.service 2>/dev/null",
+    };
+    let script = format!(
+        "{service}; for s in scx_bpfland scx_lavd scx_rusty scx_rustland scx_flash; do sudo pkill -x $s 2>/dev/null; done; echo 'scx kapatıldı.'"
+    );
+    let op = match enabled {
+        Some(v) => serde_json::json!({"op":"scx_stop","enabled":v}),
+        None => serde_json::json!({"op":"scx_stop"}),
+    };
+    PrivCommand::new(vec!["bash".into(), "-lc".into(), script], vec![op])
 }
 pub fn cmd_enable_service(unit: &str, now: bool) -> PrivCommand {
     let unit = sw(unit, r"[A-Za-z0-9_.:@-]+");
@@ -263,6 +298,38 @@ pub fn cmd_revert_sysctl() -> PrivCommand {
     PrivCommand::new(
         vec!["bash".into(), "-lc".into(), script.into()],
         vec![serde_json::json!({"op":"sysctl_revert"})],
+    )
+}
+/// Snapshot'taki özgün sistem yapılandırmasını geri yazar (içerik yoksa siler).
+pub fn cmd_restore_config(file: &str, content: Option<&str>) -> PrivCommand {
+    let file = sw(file, r"[a-z_]+");
+    let path = match file.as_str() {
+        "scx_loader" => "/etc/scx_loader.toml",
+        "zram_generator" => "/etc/systemd/zram-generator.conf",
+        "pipewire_rt" => "/etc/security/limits.d/95-pipewire-rt.conf",
+        _ => "",
+    };
+    let script = match (path.is_empty(), content) {
+        (true, _) => "true".to_string(),
+        (false, Some(c)) => format!(
+            "sudo mkdir -p \"$(dirname '{path}')\" && printf '%s' {} | sudo tee '{path}' >/dev/null",
+            shlex_quote(c),
+            path = path
+        ),
+        (false, None) => format!("sudo rm -f '{path}'", path = path),
+    };
+    let op_content = match content {
+        Some(c) => serde_json::json!(c),
+        None => serde_json::Value::Null,
+    };
+    PrivCommand::new(
+        vec!["bash".into(), "-lc".into(), script],
+        vec![serde_json::json!({
+            "op": "config_restore",
+            "file": file,
+            "exists": content.is_some(),
+            "content": op_content,
+        })],
     )
 }
 pub fn cmd_show_sysctl_diff() -> PrivCommand {
@@ -495,5 +562,37 @@ mod tests {
         let diff = cmd_show_sysctl_diff();
         assert!(diff.ops.is_empty());
         assert!(diff.argv[2].contains("99-abrekoptimizer.conf"));
+    }
+
+    #[test]
+    fn scx_restore_commands_preserve_enabled_state() {
+        let default_restart = cmd_scx_restart();
+        assert_eq!(default_restart.ops[0]["op"], "scx_restart");
+        assert!(default_restart.ops[0].get("enabled").is_none());
+        assert!(default_restart.argv[2].contains("enable --now"));
+
+        let no_enable = cmd_scx_restart_with(Some(false));
+        assert_eq!(no_enable.ops[0]["enabled"], false);
+        assert!(!no_enable.argv[2].contains("enable --now"));
+        assert!(no_enable.argv[2].contains("restart scx_loader.service"));
+
+        let enabled = cmd_scx_restart_with(Some(true));
+        assert_eq!(enabled.ops[0]["enabled"], true);
+        assert!(enabled.argv[2].contains("enable --now"));
+
+        let default_stop = cmd_scx_stop();
+        assert_eq!(default_stop.ops[0]["op"], "scx_stop");
+        assert!(default_stop.ops[0].get("enabled").is_none());
+        assert!(default_stop.argv[2].contains("disable --now"));
+
+        let keep_enabled = cmd_scx_stop_with(Some(true));
+        assert_eq!(keep_enabled.ops[0]["enabled"], true);
+        assert!(!keep_enabled.argv[2].contains("disable --now"));
+        assert!(keep_enabled.argv[2].contains("systemctl stop scx_loader.service"));
+        assert!(keep_enabled.argv[2].contains("systemctl enable scx_loader.service"));
+
+        let disabled = cmd_scx_stop_with(Some(false));
+        assert_eq!(disabled.ops[0]["enabled"], false);
+        assert!(disabled.argv[2].contains("disable --now"));
     }
 }

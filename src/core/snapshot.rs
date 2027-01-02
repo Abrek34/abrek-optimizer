@@ -43,10 +43,35 @@ pub const RESTORE_CATEGORIES: &[&str] = &[
     "scx",
     "kwin",
     "sysctl_conf",
+    "zram",
+    "pipewire_rt",
 ];
 
 pub const SYSCTL_CONF: &str = "/etc/sysctl.d/99-abrekoptimizer.conf";
 pub const SYSCTL_BAK: &str = "/etc/sysctl.d/99-abrekoptimizer.bak";
+pub const SCX_LOADER_CONF: &str = "/etc/scx_loader.toml";
+pub const ZRAM_GENERATOR_CONF: &str = "/etc/systemd/zram-generator.conf";
+pub const PIPEWIRE_RT_CONF: &str = "/etc/security/limits.d/95-pipewire-rt.conf";
+
+/// Test ve fikstür kökü: `ABREK_ETC_ROOT` verildiğinde yönetilen sistem
+/// yapılandırma dosyaları bu kök altından okunur. Gerçek çalışmada boştur.
+fn managed_path(real: &str) -> PathBuf {
+    match std::env::var_os("ABREK_ETC_ROOT").filter(|v| !v.is_empty()) {
+        Some(root) => Path::new(&root).join(real.trim_start_matches('/')),
+        None => PathBuf::from(real),
+    }
+}
+
+/// Yönetilen bir yapılandırma dosyasını okur. `Ok(None)` = dosya yok;
+/// okuma hatası yokluk sayılmaz (yanlış geri yüklemeyi önlemek için hata döner).
+fn read_optional_config(real: &str) -> Result<Option<String>, String> {
+    let path = managed_path(real);
+    match fs::read_to_string(&path) {
+        Ok(content) => Ok(Some(content)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{} okunamadı: {}", path.display(), e)),
+    }
+}
 
 fn now_secs() -> f64 {
     SystemTime::now()
@@ -121,6 +146,10 @@ pub struct Snapshot {
     // Scheduler
     #[serde(default)]
     pub scx_running: String,
+    /// Uygulama öncesinde scx_loader.service kalıcı olarak etkin miydi?
+    /// Eski snapshot'larda alan yoktur (`None`): eski davranış korunur.
+    #[serde(default)]
+    pub scx_loader_enabled: Option<bool>,
     // GPU / KWin
     #[serde(default)]
     pub amd_gpu_level: String,
@@ -137,6 +166,17 @@ pub struct Snapshot {
     pub abrek_sysctl_conf: String,
     #[serde(default)]
     pub abrek_sysctl_bak: String,
+    // Yönetilen sistem yapılandırmaları: None = dosya yoktu, Some = içerik.
+    // Eski snapshot'larda `config_captured` false olduğundan bu alanlar
+    // yakalanmamış sayılır ve dosya silme/üzerine yazma denenmez.
+    #[serde(default)]
+    pub config_captured: bool,
+    #[serde(default)]
+    pub scx_loader_conf: Option<String>,
+    #[serde(default)]
+    pub zram_generator_conf: Option<String>,
+    #[serde(default)]
+    pub pipewire_rt_conf: Option<String>,
     // zram
     #[serde(default)]
     pub zram_active: bool,
@@ -161,6 +201,7 @@ impl Default for Snapshot {
             tcp_cc: default_tcp_cc(),
             tcp_qdisc: default_tcp_qdisc(),
             scx_running: String::new(),
+            scx_loader_enabled: None,
             amd_gpu_level: String::new(),
             x3d_mode: String::new(),
             x3d_path: String::new(),
@@ -168,6 +209,10 @@ impl Default for Snapshot {
             kwin_latency_policy: String::new(),
             abrek_sysctl_conf: String::new(),
             abrek_sysctl_bak: String::new(),
+            config_captured: false,
+            scx_loader_conf: None,
+            zram_generator_conf: None,
+            pipewire_rt_conf: None,
             zram_active: false,
             kernel: String::new(),
             notes: String::new(),
@@ -218,6 +263,23 @@ fn read_kwin_value(key: &str) -> String {
         .unwrap_or_default()
 }
 
+/// `systemctl is-enabled scx_loader.service` sonucunu okur. Servis yoksa veya
+/// systemctl çalıştırılamıyorsa `None` döner (bilinmiyor; geri yüklemede eski
+/// davranış uygulanır).
+fn detect_scx_loader_enabled() -> Option<bool> {
+    let out = std::process::Command::new("systemctl")
+        .args(["is-enabled", "scx_loader.service"])
+        .env("LC_ALL", "C")
+        .output()
+        .ok()?;
+    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if s.is_empty() {
+        None
+    } else {
+        Some(s == "enabled" || s == "enabled-runtime")
+    }
+}
+
 /// Mevcut sistem durumunu yakala ve diske kaydet. `name` boşsa zaman damgası kullanılır.
 pub fn capture(name: &str) -> Result<Snapshot, String> {
     capture_with_notes(name, "")
@@ -244,6 +306,7 @@ pub fn capture_with_notes(name: &str, notes: &str) -> Result<Snapshot, String> {
         tcp_cc: st.tcp_cc.clone(),
         tcp_qdisc: st.tcp_qdisc.clone(),
         scx_running: st.scx_running.clone(),
+        scx_loader_enabled: detect_scx_loader_enabled(),
         amd_gpu_level: st.amd_gpu_level.clone(),
         x3d_mode: st.amd_x3d_mode.clone(),
         x3d_path: st.amd_x3d_path.clone(),
@@ -251,6 +314,10 @@ pub fn capture_with_notes(name: &str, notes: &str) -> Result<Snapshot, String> {
         kwin_latency_policy: String::new(),
         abrek_sysctl_conf: String::new(),
         abrek_sysctl_bak: String::new(),
+        config_captured: false,
+        scx_loader_conf: None,
+        zram_generator_conf: None,
+        pipewire_rt_conf: None,
         zram_active: st.zram_active,
         kernel: st.kernel.clone(),
         notes: notes.to_string(),
@@ -259,17 +326,15 @@ pub fn capture_with_notes(name: &str, notes: &str) -> Result<Snapshot, String> {
     snap.kwin_allow_tearing = read_kwin_value("AllowTearing");
     snap.kwin_latency_policy = read_kwin_value("LatencyPolicy");
 
-    // Abrek sysctl config içeriğini kaydet
-    if Path::new(SYSCTL_CONF).exists() {
-        if let Ok(text) = fs::read_to_string(SYSCTL_CONF) {
-            snap.abrek_sysctl_conf = text;
-        }
-    }
-    if Path::new(SYSCTL_BAK).exists() {
-        if let Ok(text) = fs::read_to_string(SYSCTL_BAK) {
-            snap.abrek_sysctl_bak = text;
-        }
-    }
+    // Abrek sysctl dosyaları ve yönetilen sistem yapılandırmaları: içerik ve
+    // dosyanın var olup olmadığı birebir kaydedilir. Okuma hatası snapshot'ı
+    // başarısız kılar; böylece geri alma yanlışlıkla dosya silemez.
+    snap.abrek_sysctl_conf = read_optional_config(SYSCTL_CONF)?.unwrap_or_default();
+    snap.abrek_sysctl_bak = read_optional_config(SYSCTL_BAK)?.unwrap_or_default();
+    snap.scx_loader_conf = read_optional_config(SCX_LOADER_CONF)?;
+    snap.zram_generator_conf = read_optional_config(ZRAM_GENERATOR_CONF)?;
+    snap.pipewire_rt_conf = read_optional_config(PIPEWIRE_RT_CONF)?;
+    snap.config_captured = true;
 
     save_snapshot(&snap)?;
     Ok(snap)
@@ -666,14 +731,28 @@ pub fn restore_commands(snap: &Snapshot, include: Option<&[&str]>) -> Vec<PrivCo
     {
         cmds.push(gameopt::cmd_amd_x3d_mode(&snap.x3d_mode, &snap.x3d_path));
     }
-    // scx scheduler geri yükleme — sürüm ekli adı ("bpfland_1.1.4_...") normalize et
+    // scx scheduler geri yükleme — önce özgün /etc/scx_loader.toml içeriği
+    // (yoksa kaldırma), ardından servis durumu. Eski snapshot'larda config
+    // yakalanmadığı için eski davranışa düşülür.
     if has("scx") {
-        if !snap.scx_running.is_empty() && !gameopt::scx_basename(&snap.scx_running).is_empty() {
-            let base = gameopt::scx_basename(&snap.scx_running);
-            cmds.push(gameopt::cmd_scx_set_scheduler(
-                &format!("scx_{}", base),
-                "gaming",
+        if snap.config_captured {
+            cmds.push(gameopt::cmd_restore_config(
+                "scx_loader",
+                snap.scx_loader_conf.as_deref(),
             ));
+        }
+        if !snap.scx_running.is_empty() && !gameopt::scx_basename(&snap.scx_running).is_empty() {
+            if snap.config_captured {
+                cmds.push(gameopt::cmd_scx_restart_with(snap.scx_loader_enabled));
+            } else {
+                let base = gameopt::scx_basename(&snap.scx_running);
+                cmds.push(gameopt::cmd_scx_set_scheduler(
+                    &format!("scx_{}", base),
+                    "gaming",
+                ));
+            }
+        } else if snap.config_captured {
+            cmds.push(gameopt::cmd_scx_stop_with(snap.scx_loader_enabled));
         } else {
             cmds.push(gameopt::cmd_scx_stop());
         }
@@ -694,6 +773,20 @@ pub fn restore_commands(snap: &Snapshot, include: Option<&[&str]>) -> Vec<PrivCo
     // sonradan oluşturulmuş Abrek sysctl dosyalarını kaldır.
     if has("sysctl_conf") {
         cmds.push(sysctl_restore_command(snap));
+    }
+    // zram-generator yapılandırması (içerik veya yokluk birebir)
+    if has("zram") && snap.config_captured {
+        cmds.push(gameopt::cmd_restore_config(
+            "zram_generator",
+            snap.zram_generator_conf.as_deref(),
+        ));
+    }
+    // PipeWire RT limitleri
+    if has("pipewire_rt") && snap.config_captured {
+        cmds.push(gameopt::cmd_restore_config(
+            "pipewire_rt",
+            snap.pipewire_rt_conf.as_deref(),
+        ));
     }
     cmds
 }
@@ -719,10 +812,16 @@ fn restore_label(cmd: &PrivCommand) -> String {
             "epp" => "AMD EPP",
             "sysctl" => "sysctl",
             "thp" => "Transparent Hugepage",
-            "scx_set" | "scx_stop" => "SCX scheduler",
+            "scx_set" | "scx_stop" | "scx_restart" => "SCX scheduler",
             "amd_gpu_level" => "AMD GPU performans seviyesi",
             "x3d" => "AMD 3D V-Cache",
             "sysctl_restore_files" => "Abrek sysctl dosyaları",
+            "config_restore" => match op.get("file").and_then(|v| v.as_str()).unwrap_or("") {
+                "scx_loader" => "SCX yapılandırması",
+                "zram_generator" => "zram yapılandırması",
+                "pipewire_rt" => "PipeWire RT yapılandırması",
+                _ => "Sistem yapılandırması",
+            },
             other => {
                 if other.is_empty() {
                     "Ayarlar"
@@ -863,6 +962,7 @@ mod tests {
             tcp_cc: "cubic".into(),
             tcp_qdisc: "fq_codel".into(),
             scx_running: "bpfland_1.1.4_x86_64".into(),
+            scx_loader_enabled: Some(true),
             amd_gpu_level: "auto".into(),
             x3d_mode: "cache".into(),
             x3d_path: "/sys/bus/platform/drivers/amd_x3d_vcache/1/amd_x3d_mode".into(),
@@ -870,6 +970,10 @@ mod tests {
             kwin_latency_policy: "Low".into(),
             abrek_sysctl_conf: "vm.swappiness = 60\n".into(),
             abrek_sysctl_bak: String::new(),
+            config_captured: true,
+            scx_loader_conf: Some("default_sched = \"scx_rusty\"\n# özel\n".into()),
+            zram_generator_conf: Some("[zram0]\nzram-size = ram / 4\n".into()),
+            pipewire_rt_conf: None,
             zram_active: true,
             kernel: "6.18.0".into(),
             notes: "test".into(),
@@ -963,16 +1067,37 @@ mod tests {
     fn restore_commands_all_and_partial_categories() {
         let snap = sample("s");
         let cmds = restore_commands(&snap, None);
-        // governor, epp, power_profile, swappiness, thp, max_map_count, tcp, amd_gpu, x3d, scx, kwin x2, sysctl_conf
-        assert_eq!(cmds.len(), 13);
+        // governor, epp, power_profile, swappiness, thp, max_map_count, tcp, amd_gpu, x3d,
+        // scx (config_restore + scx_restart), kwin x2, sysctl_conf, zram, pipewire_rt
+        assert_eq!(cmds.len(), 16);
         let ops: Vec<String> = cmds
             .iter()
             .filter_map(|c| c.ops.first())
             .filter_map(|o| o.get("op").and_then(|v| v.as_str()).map(|s| s.to_string()))
             .collect();
         assert!(ops.contains(&"governor".to_string()));
-        assert!(ops.contains(&"scx_set".to_string()));
+        assert!(ops.contains(&"scx_restart".to_string()));
         assert!(ops.contains(&"sysctl_restore_files".to_string()));
+        let restores: Vec<&serde_json::Value> = cmds
+            .iter()
+            .filter_map(|c| c.ops.first())
+            .filter(|o| o["op"] == "config_restore")
+            .collect();
+        assert_eq!(restores.len(), 3);
+        let scx_r = restores.iter().find(|o| o["file"] == "scx_loader").unwrap();
+        assert_eq!(scx_r["exists"], true);
+        assert_eq!(scx_r["content"], "default_sched = \"scx_rusty\"\n# özel\n");
+        let zram_r = restores
+            .iter()
+            .find(|o| o["file"] == "zram_generator")
+            .unwrap();
+        assert_eq!(zram_r["content"], "[zram0]\nzram-size = ram / 4\n");
+        let pw_r = restores
+            .iter()
+            .find(|o| o["file"] == "pipewire_rt")
+            .unwrap();
+        assert_eq!(pw_r["exists"], false);
+        assert!(pw_r["content"].is_null());
         assert!(cmds.iter().any(|c| c
             .argv
             .first()
@@ -985,14 +1110,54 @@ mod tests {
         let partial = restore_commands(&snap, Some(&["governor", "sysctl_conf"]));
         assert_eq!(partial.len(), 2);
         let scx = restore_commands(&snap, Some(&["scx"]));
-        assert_eq!(scx[0].ops[0]["op"], "scx_set");
-        assert_eq!(scx[0].ops[0]["name"], "scx_bpfland");
-        assert_eq!(scx[0].ops[0]["mode"], "gaming");
+        assert_eq!(scx.len(), 2);
+        assert_eq!(scx[0].ops[0]["op"], "config_restore");
+        assert_eq!(scx[0].ops[0]["file"], "scx_loader");
+        assert_eq!(scx[1].ops[0]["op"], "scx_restart");
+        assert_eq!(scx[1].ops[0]["enabled"], true);
+
+        // Servis önceden etkin değildiyse geri yükleme onu etkinleştirmemeli.
+        let mut disabled = snap.clone();
+        disabled.scx_loader_enabled = Some(false);
+        let scx_disabled = restore_commands(&disabled, Some(&["scx"]));
+        assert_eq!(scx_disabled.len(), 2);
+        assert_eq!(scx_disabled[1].ops[0]["op"], "scx_restart");
+        assert_eq!(scx_disabled[1].ops[0]["enabled"], false);
 
         let mut stopped = snap.clone();
         stopped.scx_running.clear();
         let scx2 = restore_commands(&stopped, Some(&["scx"]));
-        assert_eq!(scx2[0].ops[0]["op"], "scx_stop");
+        assert_eq!(scx2.len(), 2);
+        assert_eq!(scx2[0].ops[0]["op"], "config_restore");
+        assert_eq!(scx2[1].ops[0]["op"], "scx_stop");
+        assert_eq!(scx2[1].ops[0]["enabled"], true);
+
+        // Alanı olmayan ara snapshot'larda enabled alanı gönderilmez (eski davranış).
+        let mut unknown = snap.clone();
+        unknown.scx_loader_enabled = None;
+        let scx_unknown = restore_commands(&unknown, Some(&["scx"]));
+        assert_eq!(scx_unknown[1].ops[0]["op"], "scx_restart");
+        assert!(scx_unknown[1].ops[0].get("enabled").is_none());
+        let stopped_unknown = restore_commands(
+            &{
+                let mut s = unknown.clone();
+                s.scx_running.clear();
+                s
+            },
+            Some(&["scx"]),
+        );
+        assert_eq!(stopped_unknown[1].ops[0]["op"], "scx_stop");
+        assert!(stopped_unknown[1].ops[0].get("enabled").is_none());
+
+        // Eski snapshot (config yakalanmamış) dosyaya dokunmadan eski davranışı korur.
+        let mut legacy = snap.clone();
+        legacy.config_captured = false;
+        let legacy_scx = restore_commands(&legacy, Some(&["scx"]));
+        assert_eq!(legacy_scx.len(), 1);
+        assert_eq!(legacy_scx[0].ops[0]["op"], "scx_set");
+        assert_eq!(legacy_scx[0].ops[0]["name"], "scx_bpfland");
+        assert_eq!(legacy_scx[0].ops[0]["mode"], "gaming");
+        assert!(restore_commands(&legacy, Some(&["zram", "pipewire_rt"])).is_empty());
 
         let steps = restore_steps(&snap, Some(&["governor", "thp", "sysctl_conf", "kwin"]));
         let labels: Vec<&str> = steps.iter().map(|(l, _)| l.as_str()).collect();
@@ -1025,6 +1190,59 @@ mod tests {
         let script = &cmds[0].argv[2];
         assert!(script.starts_with("sudo rm -f /etc/sysctl.d/99-abrekoptimizer.conf"));
         assert!(!script.contains("sysctl --system"));
+    }
+
+    #[test]
+    fn capture_records_managed_configs_exactly_from_fixture_root() {
+        let _lock = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = temp_state("fixture");
+        let root = dir.join("etc-root");
+        let etc = root.join("etc");
+        fs::create_dir_all(&etc).unwrap();
+        fs::create_dir_all(etc.join("security/limits.d")).unwrap();
+        let scx_content = "# kullanıcının özel yapılandırması\ndefault_sched = \"scx_lavd\"\n\n[scheds.scx_lavd]\n";
+        fs::write(etc.join("scx_loader.toml"), scx_content).unwrap();
+        // zram-generator.conf yok; boş pipewire dosyası var (yokluktan ayrılmalı).
+        fs::write(etc.join("security/limits.d/95-pipewire-rt.conf"), "").unwrap();
+        let _guard = EnvGuard::set(&[
+            (
+                "ABREK_STATE_DIR",
+                dir.join("state").to_string_lossy().to_string(),
+            ),
+            ("ABREK_ETC_ROOT", root.to_string_lossy().to_string()),
+        ]);
+
+        let snap = capture_with_notes("fixture_snap", "f").unwrap();
+        assert!(snap.config_captured);
+        assert_eq!(snap.scx_loader_conf.as_deref(), Some(scx_content));
+        assert_eq!(snap.zram_generator_conf, None);
+        assert_eq!(snap.pipewire_rt_conf.as_deref(), Some(""));
+
+        // Diskteki dosya değişmiş olsa bile snapshot özgün içeriği birebir geri yazar.
+        fs::write(etc.join("scx_loader.toml"), "bozulmuş\n").unwrap();
+        let restored = load_snapshot("fixture_snap").unwrap();
+        let cmds = restore_commands(&restored, Some(&["scx", "zram", "pipewire_rt"]));
+        let ops: Vec<&serde_json::Value> = cmds.iter().filter_map(|c| c.ops.first()).collect();
+        let scx_op = ops
+            .iter()
+            .find(|o| o["op"] == "config_restore" && o["file"] == "scx_loader")
+            .unwrap();
+        assert_eq!(scx_op["exists"], true);
+        assert_eq!(scx_op["content"], scx_content);
+        let zram_op = ops
+            .iter()
+            .find(|o| o["op"] == "config_restore" && o["file"] == "zram_generator")
+            .unwrap();
+        assert_eq!(zram_op["exists"], false);
+        assert!(zram_op["content"].is_null());
+        let pw_op = ops
+            .iter()
+            .find(|o| o["op"] == "config_restore" && o["file"] == "pipewire_rt")
+            .unwrap();
+        assert_eq!(pw_op["exists"], true);
+        assert_eq!(pw_op["content"], "");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1076,6 +1294,8 @@ mod tests {
         assert_eq!(s.cpu_governor, "performance");
         assert_eq!(s.kwin_allow_tearing, "true");
         assert!(s.abrek_sysctl_conf.is_empty());
+        assert_eq!(s.scx_loader_enabled, None);
+        assert!(!s.config_captured);
     }
 
     #[test]

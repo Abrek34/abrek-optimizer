@@ -81,7 +81,7 @@ fn run_cli_recover() -> i32 {
         }
         _ => {
             eprintln!(
-                "Yarım kalan oturum geri yüklenemedi; snapshot korundu: {}",
+                "Yarım kalan oturum geri yüklenemedi; bekleyen kayıt korundu (snapshot: {}).",
                 result.snapshot
             );
             1

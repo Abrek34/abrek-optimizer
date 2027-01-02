@@ -30,6 +30,62 @@
   mesajları çevrilir; geçmişteki kanonik Türkçe işlem adları korunur. Sözlüğe bu
   sürümde kullanılan tüm anahtarlar eklendi.
 
+### Güvenlik, geri alma ve öneri kapsamı düzeltmeleri
+
+- **Öneri kapsamı ve yeniden başlatma davranışı** (`core::gameopt::models`,
+  `core::gameopt::recommendations`, `ui::main_window`): `Recommendation` artık
+  `RecommendationScope` (`Session` / `Persistent` / `Info`) taşır; her önerinin
+  açıklamasında oturumluk ayarın yeniden başlatmada sıfırlanacağı, kalıcı ayarın
+  yapılandırmaya yazılıp yeniden başlatmada korunacağı açıkça yazar. Öneriler
+  sekmesinde kapsam rozeti, ayrı `Oturumluk önerileri uygula` / `Kalıcı önerileri
+  uygula` düğmeleri ve komutu olan her kartta yalnızca o öneriyi uygulayan
+  `Bu öneriyi uygula` düğmesi bulunur; Özet sekmesi oturumluk/kalıcı/bilgi
+  sayılarını gösterir.
+  Öneri uygulama işi artık snapshot zorunlu çalışır (`run_recommendations_job`);
+  snapshot alınamazsa hiçbir komut çalışmaz. Sekmelerdeki hızlı sistem ayarı
+  düğmeleri (governor, EPP, güç profili, swappiness, THP, BBR, max_map_count,
+  AMD GPU, scx, KWin, zram, PipeWire RT gibi) da snapshot zorunlu
+  `run_system_plan_job` akışına alındı; başarısızlıkta snapshot geri yüklenir.
+  Yalnızca kullanıcı komutu taşıyan hızlı düğmeler (NVIDIA PowerMizer, KWin
+  kwinrc komutları, shader cache ortam dosyası) boş `ops` nedeniyle
+  çalışmıyordu; artık argv üzerinden yürütülür (KWin snapshot kapsamlı, diğerleri
+  doğrudan kullanıcı komutu). Paket kurulumu ve shader cache ortamı dosyası
+  snapshot kapsamı dışındadır. PPD profili açıklaması servis etkinken profilin
+  kendi durum dosyasında korunduğunu belirtir.
+- **Ayrıcalıklı komutlarda zaman aşımı ve süreç grubu** (`core::privops`): çocuk süreç
+  kendi süreç grubunda (`setpgid`) başlatılır; zaman aşımında/hatada grup ve doğrudan
+  çocuk `SIGKILL` ile sonlandırılır, stdin/stdout/stderr okuyucu iş parçacıkları
+  birleştirilir, sonuç kodu 124 döner ve sonrasında sahte yardımcı yan etki üretemez.
+- **Bekleyen oyun oturumu kaydı** (`core::gamewrap`): `pending-game-session.json` aynı
+  dizinde geçici dosya + `fsync` + `rename` + dizin `fsync` ile atomik yazılır.
+  Yazma başarısız olursa snapshot silinir ve ayarlar uygulanmadan oyun başlatılır.
+  Bozuk/okunamayan JSON veya snapshot'ı bulunamayan kayıt silinmez; `failed` durumuyla
+  korunur ve kullanıcıya bildirilir. Uygulama sonrası `applied_changed` güncellenir.
+- **Yönetilen yapılandırmalarda yedeksiz ezme düzeltmesi** (`assets/privhelper.py`,
+  `core::snapshot`, `core::gameopt::commands`): yönetilen dosyalar (`scx_loader`,
+  `zram_generator`, `pipewire_rt`) atomik yazılır, sembolik bağlantı hedefleri
+  reddedilir ve önceki içerik/yokluk durumu
+  `/var/lib/abrek-optimizer/config-backups/<id>.json` altına yedeklenir. Yeni
+  `config_restore`, `scx_restart` ve `scx_stop` işlemleri eklendi. Snapshot yönetilen
+  dosyaların içeriğini/var-yok durumunu ve `scx_loader.service` etkinlik durumunu
+  (`scx_loader_enabled`) kaydeder; geri yükleme dosyaları birebir geri yazar, servis
+  etkinliğini korur, eski snapshot'larda (`config_captured=false`) dosyalara dokunmaz.
+  `ABREK_ETC_ROOT` ile test/fikstür kökü desteklenir.
+- **scx, sysctl ve zram yazma güvenliği** (`assets/privhelper.py`): `scx_set` öncesi
+  çekirdek `sched_ext` desteği (`/sys/kernel/sched_ext`) ve scheduler ikilisi doğrulanır;
+  servis başlatma veya scheduler yükleme doğrulaması başarısız olursa önceki
+  yapılandırma ile servis aktif/etkin durumu geri getirilir. `scx_restart`/`scx_stop`
+  isteğe bağlı `enabled` alanıyla servis etkinliğini korur. `sysctl` ve
+  `sysctl_restore_files` okuma hatasını dosya yokluğu saymaz, atomik yazar ve yazma/
+  uygulama hatasında önceki dosya ve runtime değerlerini geri getirir. `zram_setup`
+  hata verirse önceki `zram-generator.conf` geri yazılır.
+- **`/tmp` temizliği** (`assets/privhelper.py`): `find` sıfırdan farklı çıkış koduyla
+  dönerse sessiz başarı yerine kısmi temizlik hatası (`kod N`, hata çıktısı) bildirilir.
+- **Bilinen sınırlama**: snapshot geri yükleme zram-generator ve PipeWire
+  yapılandırmasını birebir geri yazar; çalışan zram aygıtı bir sonraki yeniden
+  başlatmada eski yapılandırmayla oluşur, kullanıcının `audio` grup üyeliği ses erişimini
+  bozmamak için geri alınmaz.
+
 ### Testler
 
 - `supervisor` testleri sahipsiz oturumların seçilip geri alınmasını, etkin/elle
@@ -43,6 +99,18 @@
   çözümleme ve dizine geçmeyi sınar.
 - Arka plan `bg_ops` testleri adım sırası, ilk hatada durma + geri alma, snapshot
   zorunluluğu, servis hatalarında devam etme ve temizlik sonuçlarını kapsar.
+- `core::privops` testleri zaman aşımında süreç grubunun sonlandırılmasını ve sonuç
+  kodu 124'ü; `core::gamewrap` testleri atomik kayıt yazımını, yazma hatasında
+  ayarların uygulanmamasını ve bozuk/okunamayan/snapshot'sız kurtarma kaydının
+  korunmasını; `core::snapshot` testleri yönetilen yapılandırmaların fikstür kökünden
+  birebir yakalanıp geri yüklenmesini ve `scx_loader_enabled` davranışını;
+  `core::gameopt::recommendations` testleri her önerinin kapsamını ve yeniden başlatma
+  davranışını, kapsam bazlı komut filtresini sınar.
+- `tests/test_privhelper.py` testleri yönetilen yapılandırma yedeği ve birebir geri
+  yükleme, sembolik bağlantı reddi, başarısız atomik yazmada eski dosyanın korunması,
+  `scx_set` ön doğrulaması ve başarısızlıkta yapılandırma/servis geri alma,
+  `scx_restart`/`scx_stop` etkinlik durumu, sysctl okuma/yazma hatasında geri alma ve
+  `/tmp` kısmi temizlik hatasını kapsar.
 
 ## [0.6.1] — GUI komut sarmalama, canlı çıktı, dosya seçici ve kapatma koruması (2027-01-01)
 

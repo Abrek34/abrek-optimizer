@@ -22,8 +22,10 @@ import os
 import pwd
 import re
 import shutil
+import stat
 import subprocess
 import sys
+import tempfile
 import time
 from typing import Any
 
@@ -36,8 +38,12 @@ SAFE_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 SYSCTL_CONF = "/etc/sysctl.d/99-abrekoptimizer.conf"
 SYSCTL_BAK = "/etc/sysctl.d/99-abrekoptimizer.bak"
 SCX_TOML = "/etc/scx_loader.toml"
+SCHED_EXT_DIR = "/sys/kernel/sched_ext"
 PIPEWIRE_RT_CONF = "/etc/security/limits.d/95-pipewire-rt.conf"
 ZRAM_CONF = "/etc/systemd/zram-generator.conf"
+CONFIG_BACKUP_DIR = "/var/lib/abrek-optimizer/config-backups"
+CONFIG_FILE_IDS = ("scx_loader", "zram_generator", "pipewire_rt")
+MAX_CONFIG_BYTES = 128 * 1024
 
 ALLOWED_SERVICES = frozenset({
     "scx_loader.service",
@@ -161,16 +167,115 @@ def _output(r: subprocess.CompletedProcess[str]) -> str:
 
 
 def _write_file(path: str, content: str, mode: int = 0o644) -> None:
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(path, flags, mode)
+    """Dosyayı aynı dizindeki geçici dosyaya yazıp ``os.replace`` ile atomik taşır."""
+    directory = os.path.dirname(path) or "."
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        st = None
+    if st is not None and stat.S_ISLNK(st.st_mode):
+        raise OpError(f"Simgesel bağlantı hedefe yazılamaz: {path}")
+    fd, tmp = tempfile.mkstemp(prefix=".abrek-", suffix=".tmp", dir=directory)
     try:
         os.fchmod(fd, mode)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             fd = -1
             f.write(content)
-    finally:
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+        try:
+            dir_fd = os.open(directory, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+        except OSError:
+            pass
+    except BaseException:
         if fd >= 0:
             os.close(fd)
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
+def _config_path(file_id: str) -> str:
+    if file_id == "scx_loader":
+        return SCX_TOML
+    if file_id == "zram_generator":
+        return ZRAM_CONF
+    if file_id == "pipewire_rt":
+        return PIPEWIRE_RT_CONF
+    raise OpError(f"Bilinmeyen yapılandırma dosyası: {file_id}")
+
+
+def _read_config_state(path: str) -> tuple[bool, str]:
+    """(var mı, içerik) döner; okunamayan dosyayı yokluk saymaz."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return False, ""
+    except OSError as e:
+        raise OpError(f"{path} okunamadı: {e}") from e
+    if stat.S_ISLNK(st.st_mode):
+        raise OpError(f"Simgesel bağlantı hedefi yönetilen yapılandırma olamaz: {path}")
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return True, f.read()
+    except FileNotFoundError:
+        return False, ""
+    except OSError as e:
+        raise OpError(f"{path} okunamadı: {e}") from e
+
+
+def _backup_config(file_id: str, path: str, exists: bool, content: str) -> str:
+    backup_dir = CONFIG_BACKUP_DIR
+    backup_path = os.path.join(backup_dir, f"{file_id}.json")
+    payload = json.dumps(
+        {
+            "version": 1,
+            "file": file_id,
+            "path": path,
+            "exists": exists,
+            "content": content if exists else "",
+        },
+        ensure_ascii=False,
+        indent=2,
+    ) + "\n"
+    try:
+        os.makedirs(backup_dir, exist_ok=True)
+        _write_file(backup_path, payload, mode=0o600)
+    except OSError as e:
+        raise OpError(f"Mevcut yapılandırma yedeklenemedi ({path}): {e}") from e
+    return backup_path
+
+
+def _clear_config_backup(file_id: str) -> None:
+    with contextlib.suppress(OSError):
+        os.unlink(os.path.join(CONFIG_BACKUP_DIR, f"{file_id}.json"))
+
+
+def _write_managed_config(file_id: str, content: str, mode: int = 0o644) -> tuple[str, str | None]:
+    """Yönetilen sistem yapılandırmasını atomik yazar; önceki hâli yedekler.
+
+    Dönüş: (yol, yedek yolu veya içerik zaten aynıysa None).
+    """
+    path = _config_path(file_id)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    exists, current = _read_config_state(path)
+    if exists and current == content:
+        return path, None
+    backup = _backup_config(file_id, path, exists, current)
+    try:
+        _write_file(path, content, mode)
+    except OpError:
+        _clear_config_backup(file_id)
+        raise
+    except OSError as e:
+        _clear_config_backup(file_id)
+        raise OpError(f"{path} yazılamadı: {e}") from e
+    return path, backup
 
 
 def _read_file(path: str) -> str:
@@ -264,6 +369,33 @@ def _v_governor(op: dict[str, Any]) -> dict[str, Any]:
 
 def _v_epp(op: dict[str, Any]) -> dict[str, Any]:
     return {"op": "epp", "value": _str_field(op, "value", regex=EPP_RE)}
+
+
+def _v_config_restore(op: dict[str, Any]) -> dict[str, Any]:
+    file_id = _str_field(op, "file", allowed=tuple(sorted(CONFIG_FILE_IDS)))
+    exists = op.get("exists")
+    if not isinstance(exists, bool):
+        raise ValueError("'exists' true/false olmalı")
+    content = op.get("content")
+    if exists:
+        if not isinstance(content, str) or len(content) > MAX_CONFIG_BYTES:
+            raise ValueError(f"'content' metin olmalı (en fazla {MAX_CONFIG_BYTES} bayt)")
+    else:
+        if content is not None:
+            raise ValueError("'content' dosya yokken null olmalı")
+    return {
+        "op": "config_restore",
+        "file": file_id,
+        "exists": exists,
+        "content": content if exists else None,
+    }
+
+
+def _v_scx_restart(op: dict[str, Any]) -> dict[str, Any]:
+    out = {"op": "scx_restart"}
+    if "enabled" in op and op["enabled"] is not None:
+        out["enabled"] = _bool_field(op, "enabled", True)
+    return out
 
 
 def _v_sysctl(op: dict[str, Any]) -> dict[str, Any]:
@@ -375,7 +507,10 @@ def _v_scx_set(op: dict[str, Any]) -> dict[str, Any]:
 
 
 def _v_scx_stop(op: dict[str, Any]) -> dict[str, Any]:
-    return {"op": "scx_stop"}
+    out = {"op": "scx_stop"}
+    if "enabled" in op and op["enabled"] is not None:
+        out["enabled"] = _bool_field(op, "enabled", True)
+    return out
 
 
 def _v_service(op: dict[str, Any]) -> dict[str, Any]:
@@ -443,12 +578,14 @@ VALIDATORS = {
     "sysctl": _v_sysctl,
     "sysctl_revert": _v_sysctl_revert,
     "sysctl_restore_files": _v_sysctl_restore_files,
+    "config_restore": _v_config_restore,
     "irq_affinity": _v_irq_affinity,
     "thp": _v_thp,
     "x3d": _v_x3d,
     "amd_gpu_level": _v_amd_gpu_level,
     "scx_set": _v_scx_set,
     "scx_stop": _v_scx_stop,
+    "scx_restart": _v_scx_restart,
     "service": _v_service,
     "pipewire_rt": _v_pipewire_rt,
     "zram_setup": _v_zram_setup,
@@ -559,23 +696,64 @@ def _op_epp(op: dict[str, Any]) -> str:
     return f"EPP -> {value} ({written} CPU)"
 
 
+def _restore_file_state(path: str, existed: bool, content: str) -> str | None:
+    """Dosyayı önceki (var/yok, içerik) durumuna döndürür; hatayı metin olarak döner."""
+    try:
+        if existed:
+            _write_file(path, content, 0o644)
+        else:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(path)
+        return None
+    except (OSError, OpError) as e:
+        return str(e)
+
+
 def _op_sysctl(op: dict[str, Any]) -> str:
     values: dict[str, str] = op["values"]
+    runtime_prev = {key: _sysctl_get(key) for key in values}
+    persisted: tuple[bool, str, bool, str] | None = None
     if op["persist"]:
         os.makedirs(os.path.dirname(SYSCTL_CONF), exist_ok=True)
-        conf = _read_file(SYSCTL_CONF)
-        bak = _read_file(SYSCTL_BAK)
+        conf_exists, conf_old = _read_config_state(SYSCTL_CONF)
+        bak_exists, bak_old = _read_config_state(SYSCTL_BAK)
+        conf = conf_old
+        bak = bak_old
         for key, val in values.items():
             if not _conf_key_set(bak, key):
-                prev = _sysctl_get(key)
+                prev = runtime_prev.get(key, "")
                 if prev:
                     bak += f"{key} = {prev}\n"
             conf = _conf_remove_key(conf, key)
             conf += f"{key} = {val}\n"
-        _write_file(SYSCTL_BAK, bak)
-        _write_file(SYSCTL_CONF, conf)
-    for key, val in values.items():
-        _sysctl_set(key, val)
+        try:
+            _write_file(SYSCTL_BAK, bak)
+            _write_file(SYSCTL_CONF, conf)
+        except (OSError, OpError) as e:
+            problems: list[str] = []
+            for path, existed, old in (
+                (SYSCTL_BAK, bak_exists, bak_old),
+                (SYSCTL_CONF, conf_exists, conf_old),
+            ):
+                err = _restore_file_state(path, existed, old)
+                if err:
+                    problems.append(f"{path}: {err}")
+            detail = f" ({'; '.join(problems)})" if problems else " (önceki dosyalar korundu)"
+            raise OpError(f"sysctl yapılandırması yazılamadı: {e}{detail}") from e
+        persisted = (conf_exists, conf_old, bak_exists, bak_old)
+    try:
+        for key, val in values.items():
+            _sysctl_set(key, val)
+    except (OpError, OSError) as e:
+        for key, prev in runtime_prev.items():
+            if prev:
+                with contextlib.suppress(OpError, OSError):
+                    _sysctl_set(key, prev)
+        if persisted is not None:
+            conf_exists, conf_old, bak_exists, bak_old = persisted
+            _restore_file_state(SYSCTL_CONF, conf_exists, conf_old)
+            _restore_file_state(SYSCTL_BAK, bak_exists, bak_old)
+        raise OpError(f"sysctl uygulanamadı: {e}") from e
     summary = ", ".join(f"{k}={v}" for k, v in values.items())
     if op["persist"]:
         return f"sysctl uygulandı ve kaydedildi: {summary}"
@@ -584,8 +762,9 @@ def _op_sysctl(op: dict[str, Any]) -> str:
 
 def _op_sysctl_revert(op: dict[str, Any]) -> str:
     removed = False
-    if os.path.exists(SYSCTL_BAK):
-        for line in _read_file(SYSCTL_BAK).splitlines():
+    bak_exists, bak_content = _read_config_state(SYSCTL_BAK)
+    if bak_exists:
+        for line in bak_content.splitlines():
             s = line.strip()
             if not s or s.startswith("#") or "=" not in s:
                 continue
@@ -600,14 +779,19 @@ def _op_sysctl_revert(op: dict[str, Any]) -> str:
         try:
             os.unlink(SYSCTL_BAK)
             removed = True
-        except OSError:
+        except FileNotFoundError:
             pass
-    if os.path.exists(SYSCTL_CONF):
+        except OSError as e:
+            raise OpError(f"{SYSCTL_BAK} kaldırılamadı: {e}") from e
+    conf_exists, _ = _read_config_state(SYSCTL_CONF)
+    if conf_exists:
         try:
             os.unlink(SYSCTL_CONF)
             removed = True
-        except OSError:
+        except FileNotFoundError:
             pass
+        except OSError as e:
+            raise OpError(f"{SYSCTL_CONF} kaldırılamadı: {e}") from e
     if removed:
         return "Abrek sysctl ayarları geri alındı; orijinal runtime değerleri uygulandı."
     return "Geri alınacak ayar yok."
@@ -615,13 +799,25 @@ def _op_sysctl_revert(op: dict[str, Any]) -> str:
 
 def _op_sysctl_restore_files(op: dict[str, Any]) -> str:
     os.makedirs(os.path.dirname(SYSCTL_CONF), exist_ok=True)
-    for p in (SYSCTL_CONF, SYSCTL_BAK):
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(p)
-    if op["conf"] is not None:
-        _write_file(SYSCTL_CONF, op["conf"])
-    if op["bak"] is not None:
-        _write_file(SYSCTL_BAK, op["bak"])
+    prev = {
+        SYSCTL_CONF: _read_config_state(SYSCTL_CONF),
+        SYSCTL_BAK: _read_config_state(SYSCTL_BAK),
+    }
+    try:
+        for path, new_content in ((SYSCTL_CONF, op["conf"]), (SYSCTL_BAK, op["bak"])):
+            if new_content is None:
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(path)
+            else:
+                _write_file(path, new_content)
+    except (OSError, OpError) as e:
+        problems: list[str] = []
+        for path, (existed, old) in prev.items():
+            err = _restore_file_state(path, existed, old)
+            if err:
+                problems.append(f"{path}: {err}")
+        detail = f" ({'; '.join(problems)})" if problems else " (önceki dosyalar geri yüklendi)"
+        raise OpError(f"Abrek sysctl dosyaları geri yüklenemedi: {e}{detail}") from e
     if op["conf"] or op["bak"]:
         r = _run([_sysctl_bin(), "--system"], check=False)
         if r.returncode != 0:
@@ -683,9 +879,97 @@ def _op_amd_gpu_level(op: dict[str, Any]) -> str:
     return f"AMD GPU -> {level}"
 
 
+def _op_config_restore(op: dict[str, Any]) -> str:
+    file_id = op["file"]
+    path = _config_path(file_id)
+    if op["exists"]:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        try:
+            _write_file(path, op["content"] or "", 0o644)
+        except OSError as e:
+            raise OpError(f"{path} geri yüklenemedi: {e}") from e
+        _clear_config_backup(file_id)
+        return f"{path} önceki içeriğine geri yüklendi."
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        _clear_config_backup(file_id)
+        return f"{path} zaten yoktu."
+    except OSError as e:
+        raise OpError(f"{path} okunamadı: {e}") from e
+    if stat.S_ISLNK(st.st_mode):
+        raise OpError(f"Simgesel bağlantı hedefi yönetilen yapılandırma olamaz: {path}")
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        _clear_config_backup(file_id)
+        return f"{path} zaten yoktu."
+    except OSError as e:
+        raise OpError(f"{path} kaldırılamadı: {e}") from e
+    _clear_config_backup(file_id)
+    return f"{path} kaldırıldı (önceki durumda yoktu)."
+
+
+def _scx_state(systemctl: str) -> str:
+    time.sleep(1)
+    ops_path = os.path.join(SCHED_EXT_DIR, "root", "ops")
+    ops_now = _read_file(ops_path).strip() or "(scheduler henüz yüklenmedi)"
+    st = _run([systemctl, "is-active", "scx_loader.service"], check=False)
+    state = (st.stdout or "").strip() or "bilinmiyor"
+    return f"Aktif scheduler: {ops_now} | scx_loader: {state}"
+
+
+def _service_active_enabled(systemctl: str, unit: str) -> tuple[bool, bool]:
+    act = _run([systemctl, "is-active", unit], check=False)
+    en = _run([systemctl, "is-enabled", unit], check=False)
+    active = (act.stdout or "").strip() == "active"
+    enabled_state = (en.stdout or "").strip()
+    return active, enabled_state in ("enabled", "enabled-runtime")
+
+
+def _restore_scx_service(systemctl: str, was_active: bool, was_enabled: bool) -> str | None:
+    errors: list[str] = []
+    steps = [
+        [systemctl, "enable" if was_enabled else "disable", "scx_loader.service"],
+        [systemctl, "restart" if was_active else "stop", "scx_loader.service"],
+    ]
+    for argv in steps:
+        r = _run(argv, check=False)
+        if r.returncode != 0:
+            detail = _output(r) or str(r.returncode)
+            errors.append(f"{' '.join(argv[1:])}: {detail}")
+    return "; ".join(errors) if errors else None
+
+
+def _wait_scx_loaded(systemctl: str, name: str, attempts: int = 6) -> None:
+    base = name[4:] if name.startswith("scx_") else name
+    ops_path = os.path.join(SCHED_EXT_DIR, "root", "ops")
+    last = ""
+    for _ in range(attempts):
+        time.sleep(0.5)
+        st = _run([systemctl, "is-active", "scx_loader.service"], check=False)
+        state = (st.stdout or "").strip()
+        ops_now = _read_file(ops_path).strip()
+        if state == "active" and ops_now and (base in ops_now or name in ops_now):
+            return
+        last = f"scx_loader={state or '?'}, aktif scheduler={ops_now or '(yok)'}"
+    raise OpError(f"scx scheduler yüklenmedi ({last})")
+
+
 def _op_scx_set(op: dict[str, Any]) -> str:
     name = op["name"]
+    if not name.startswith("scx_") or not SCX_NAME_RE.fullmatch(name):
+        raise OpError(f"Geçersiz scheduler adı: {name}")
     systemctl = _require_bin("systemctl")
+    if not os.path.isdir(SCHED_EXT_DIR):
+        raise OpError(
+            "Çekirdek sched_ext desteklemiyor (/sys/kernel/sched_ext yok); "
+            "scx yapılandırması yazılmadı."
+        )
+    if not _bin(name):
+        raise OpError(
+            f"Scheduler ikilisi kurulu değil: {name}; scx yapılandırması yazılmadı."
+        )
     content = (
         f'default_sched = "{name}"\n'
         'default_mode = "Gaming"\n'
@@ -696,23 +980,56 @@ def _op_scx_set(op: dict[str, Any]) -> str:
         "lowlatency_mode = []\n"
         "powersave_mode = []\n"
     )
+    path = _config_path("scx_loader")
+    existed, old_content = _read_config_state(path)
+    was_active, was_enabled = _service_active_enabled(systemctl, "scx_loader.service")
+    path, backup = _write_managed_config("scx_loader", content)
     try:
-        _write_file(SCX_TOML, content)
-    except OSError as e:
-        raise OpError(f"{SCX_TOML} yazılamadı: {e}") from e
-    _run([systemctl, "enable", "--now", "scx_loader.service"])
-    _run([systemctl, "restart", "scx_loader.service"])
-    time.sleep(1)
-    ops_now = _read_file("/sys/kernel/sched_ext/root/ops").strip() or "(scheduler henüz yüklenmedi)"
-    st = _run([systemctl, "is-active", "scx_loader.service"], check=False)
-    state = (st.stdout or "").strip() or "bilinmiyor"
-    return f"scx ayarlandı ({name}, Gaming). Aktif scheduler: {ops_now} | scx_loader: {state}"
+        _run([systemctl, "enable", "--now", "scx_loader.service"])
+        _run([systemctl, "restart", "scx_loader.service"])
+        _wait_scx_loaded(systemctl, name)
+    except Exception as e:  # noqa: BLE001 - her hatada önceki duruma dön
+        problems: list[str] = []
+        cfg_err = _restore_file_state(path, existed, old_content)
+        if cfg_err:
+            problems.append(f"yapılandırma geri yazılamadı: {cfg_err}")
+        elif backup is not None:
+            _clear_config_backup("scx_loader")
+        svc_err = _restore_scx_service(systemctl, was_active, was_enabled)
+        if svc_err:
+            problems.append(f"servis durumu geri yüklenemedi: {svc_err}")
+        detail = (
+            "; ".join(problems)
+            if problems
+            else "önceki yapılandırma ve servis durumu geri yüklendi"
+        )
+        raise OpError(f"scx ayarlanamadı: {e} ({detail})") from e
+    msg = f"scx ayarlandı ({name}, Gaming). {_scx_state(systemctl)}"
+    if backup:
+        msg += f"\nÖnceki yapılandırma yedeklendi ({path}): {backup}"
+    return msg
+
+
+def _op_scx_restart(op: dict[str, Any]) -> str:
+    systemctl = _require_bin("systemctl")
+    enabled = op.get("enabled")
+    if enabled is False:
+        _run([systemctl, "restart", "scx_loader.service"])
+    else:
+        _run([systemctl, "enable", "--now", "scx_loader.service"])
+        _run([systemctl, "restart", "scx_loader.service"])
+    return f"scx_loader önceki yapılandırmayla yeniden başlatıldı. {_scx_state(systemctl)}"
 
 
 def _op_scx_stop(op: dict[str, Any]) -> str:
     systemctl = _bin("systemctl")
+    enabled = op.get("enabled")
     if systemctl:
-        _run([systemctl, "disable", "--now", "scx_loader.service"], check=False)
+        if enabled is True:
+            _run([systemctl, "stop", "scx_loader.service"], check=False)
+            _run([systemctl, "enable", "scx_loader.service"], check=False)
+        else:
+            _run([systemctl, "disable", "--now", "scx_loader.service"], check=False)
     pkill = _bin("pkill")
     if pkill:
         for s in SCX_SCHEDULERS:
@@ -772,12 +1089,14 @@ def _op_pipewire_rt(op: dict[str, Any]) -> str:
             caller = ""
         if caller and caller != user:
             raise OpError("PipeWire ayarı yalnızca çağıran kullanıcı için yapılabilir.")
-    os.makedirs(os.path.dirname(PIPEWIRE_RT_CONF), exist_ok=True)
-    _write_file(PIPEWIRE_RT_CONF, PIPEWIRE_RT_CONTENT)
+    path, backup = _write_managed_config("pipewire_rt", PIPEWIRE_RT_CONTENT)
     gpasswd = _bin("gpasswd")
     if gpasswd:
         _run([gpasswd, "-a", user, "audio"], check=False)
-    return "PipeWire RT limitleri yazıldı; kullanıcı audio grubuna eklendi (yeniden oturum açın)."
+    msg = "PipeWire RT limitleri yazıldı; kullanıcı audio grubuna eklendi (yeniden oturum açın)."
+    if backup:
+        msg += f"\nÖnceki yapılandırma yedeklendi ({path}): {backup}"
+    return msg
 
 
 def _detect_pm() -> tuple[str, str] | None:
@@ -876,7 +1195,7 @@ def _op_pkg_clean_cache(op: dict[str, Any]) -> str:
 
 def _op_clean_tmp(op: dict[str, Any]) -> str:
     find = _require_bin("find")
-    _run(
+    r = _run(
         [
             find, "/tmp", "-mindepth", "1", "-mtime", "+1",
             "-not", "-path", "/tmp/.X11-unix/*",
@@ -886,6 +1205,12 @@ def _op_clean_tmp(op: dict[str, Any]) -> str:
         check=False,
         timeout=600,
     )
+    if r.returncode != 0:
+        detail = _output(r) or "(hata çıktısı yok)"
+        raise OpError(
+            f"/tmp temizliği tamamlanamadı (kod {r.returncode}); "
+            f"bazı dosyalar silinmiş olabilir (kısmi temizlik): {detail}"
+        )
     return "/tmp içindeki 1 günden eski dosyalar temizlendi."
 
 
@@ -934,14 +1259,29 @@ def _op_zram_setup(op: dict[str, Any]) -> str:
     pkg = "systemd-zram-generator" if pm in ("apt", "zypper") else "zram-generator"
     _pkg_install_names(pm, pm_bin, [pkg])
     systemctl = _require_bin("systemctl")
-    os.makedirs(os.path.dirname(ZRAM_CONF), exist_ok=True)
-    _write_file(ZRAM_CONF, ZRAM_CONTENT)
-    _run([systemctl, "daemon-reload"])
-    _run([systemctl, "start", "systemd-zram-setup@zram0.service"])
+    path = _config_path("zram_generator")
+    existed, old_content = _read_config_state(path)
+    path, backup = _write_managed_config("zram_generator", ZRAM_CONTENT)
+    try:
+        _run([systemctl, "daemon-reload"])
+        _run([systemctl, "start", "systemd-zram-setup@zram0.service"])
+    except Exception as e:  # noqa: BLE001 - her hatada önceki yapılandırmaya dön
+        cfg_err = _restore_file_state(path, existed, old_content)
+        if cfg_err is None and backup is not None:
+            _clear_config_backup("zram_generator")
+        _run([systemctl, "daemon-reload"], check=False)
+        detail = (
+            f"yapılandırma geri yazılamadı: {cfg_err}"
+            if cfg_err
+            else "önceki yapılandırma geri yüklendi"
+        )
+        raise OpError(f"zram etkinleştirilemedi: {e} ({detail})") from e
     zramctl = _bin("zramctl")
     out = _output(_run([zramctl], check=False)) if zramctl else ""
-    return "zram kuruldu." + (f"\n{out}" if out else "")
-
+    msg = "zram kuruldu."
+    if backup:
+        msg += f"\nÖnceki yapılandırma yedeklendi ({path}): {backup}"
+    return msg + (f"\n{out}" if out else "")
 
 HANDLERS = {
     "governor": _op_governor,
@@ -949,12 +1289,14 @@ HANDLERS = {
     "sysctl": _op_sysctl,
     "sysctl_revert": _op_sysctl_revert,
     "sysctl_restore_files": _op_sysctl_restore_files,
+    "config_restore": _op_config_restore,
     "irq_affinity": _op_irq_affinity,
     "thp": _op_thp,
     "x3d": _op_x3d,
     "amd_gpu_level": _op_amd_gpu_level,
     "scx_set": _op_scx_set,
     "scx_stop": _op_scx_stop,
+    "scx_restart": _op_scx_restart,
     "service": _op_service,
     "pipewire_rt": _op_pipewire_rt,
     "zram_setup": _op_zram_setup,

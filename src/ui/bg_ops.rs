@@ -237,8 +237,9 @@ pub fn run_game_tweaks_job(game: String, cmds: Vec<PrivCommand>) -> PlanOutcome 
     )
 }
 
-/// Önerileri uygulama işi (snapshot alınamazsa yine de dener).
-pub fn run_recommendations_job(commands: Vec<PrivCommand>) -> PlanOutcome {
+/// Sistem ayarı komutlarını snapshot zorunlu olarak uygular; snapshot
+/// alınamazsa hiçbir komut çalışmaz, başarısızlıkta snapshot geri yüklenir.
+pub fn run_system_plan_job(desc: String, commands: Vec<PrivCommand>) -> PlanOutcome {
     let steps: Vec<(String, PrivCommand)> = commands
         .into_iter()
         .map(|cmd| (String::new(), cmd))
@@ -246,14 +247,19 @@ pub fn run_recommendations_job(commands: Vec<PrivCommand>) -> PlanOutcome {
     let mut ops = |ops: &[Value], timeout: u64| run_priv_ops(ops, timeout, true);
     let mut argv = run_user_argv;
     run_plan_with(
-        &i18n::tr("Önerileri uygula"),
+        &desc,
         &steps,
-        false,
+        true,
         600,
         &mut ops,
         &mut argv,
         snapshot::capture_auto,
     )
+}
+
+/// Önerileri uygulama işi (snapshot zorunlu; alınamazsa hiçbir komut çalışmaz).
+pub fn run_recommendations_job(commands: Vec<PrivCommand>) -> PlanOutcome {
+    run_system_plan_job(i18n::tr("Önerileri uygula"), commands)
 }
 
 /// Temizlik işinin sonucu.
@@ -507,6 +513,45 @@ mod tests {
                 error: "Snapshot alınamadı: disk dolu".into()
             }
         );
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn system_plan_job_requires_snapshot_before_running_commands() {
+        let _lock = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = temp_dir("system-snap");
+        // Durum dizini yerine normal dosya: snapshot kaydedilemez.
+        let blocker = tmp.join("state-file");
+        std::fs::write(&blocker, b"x").unwrap();
+        let _env = EnvGuard::set(&[("ABREK_STATE_DIR", blocker.to_string_lossy().to_string())]);
+        let marker = tmp.join("calisti");
+        let cmd = PrivCommand::new(
+            vec![
+                "/bin/sh".into(),
+                "-c".into(),
+                format!("echo x > '{}'", marker.display()),
+            ],
+            Vec::new(),
+        );
+        let out = run_system_plan_job("Test ayarı".into(), vec![cmd]);
+        assert!(
+            matches!(out, PlanOutcome::SnapshotFailed { .. }),
+            "snapshot alınamazsa komut çalışmamalı: {out:?}"
+        );
+        assert!(!marker.exists(), "komut snapshot olmadan çalıştı");
+        let out = run_recommendations_job(vec![PrivCommand::new(
+            vec![
+                "/bin/sh".into(),
+                "-c".into(),
+                format!("echo x > '{}'", marker.display()),
+            ],
+            Vec::new(),
+        )]);
+        assert!(
+            matches!(out, PlanOutcome::SnapshotFailed { .. }),
+            "öneri işi snapshot zorunlu olmalı: {out:?}"
+        );
+        assert!(!marker.exists());
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

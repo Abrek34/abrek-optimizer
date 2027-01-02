@@ -469,6 +469,15 @@ fn en_map() -> &'static HashMap<String, String> {
         m.insert("Uygulanan değişiklikler:".to_string(), "Applied changes:".to_string());
         m.insert("okunamadı".to_string(), "unreadable".to_string());
         m.insert("Önerileri uygula".to_string(), "Apply recommendations".to_string());
+        m.insert("Oturumluk".to_string(), "Session".to_string());
+        m.insert("Kalıcı".to_string(), "Persistent".to_string());
+        m.insert("Oturumluk öneriler".to_string(), "Session recommendations".to_string());
+        m.insert("Kalıcı öneriler".to_string(), "Persistent recommendations".to_string());
+        m.insert("Oturumluk önerileri uygula ({n})".to_string(), "Apply session recommendations ({n})".to_string());
+        m.insert("Kalıcı önerileri uygula ({n})".to_string(), "Apply persistent recommendations ({n})".to_string());
+        m.insert("{session} oturumluk, {persistent} kalıcı, {info} bilgi".to_string(), "{session} session, {persistent} persistent, {info} info".to_string());
+        m.insert("Oturumluk: bu oturumda etkin, yeniden başlatmada sıfırlanır.".to_string(), "Session: active for this session, resets on reboot.".to_string());
+        m.insert("Kalıcı: yapılandırmaya yazılır, yeniden başlatmada korunur.".to_string(), "Persistent: written to configuration, survives reboot.".to_string());
         m.insert("İşlem terminalde çalıştırıldı; tamamlanınca 'Durumu yenile'ye basın.".to_string(), "Operation was started in a terminal; press 'Refresh status' when it finishes.".to_string());
         m.insert("Abrek Optimizer sarmalayıcısı — oyun açılırken profili/tweak'leri uygula, çıkışta geri al".to_string(), "Abrek Optimizer wrapper — apply profile/tweaks on game launch, restore on exit".to_string());
         m.insert("Başlatma seçeneklerine 'abrek-optimizer --game {appid}' ekler. Oyun başlarken sistem ayarları oturumluk uygulanır, oyun kapanınca eski haline döner.".to_string(), "Adds 'abrek-optimizer --game {appid}' to launch options. System settings are applied for the session when the game starts and restored when it exits.".to_string());
@@ -1294,6 +1303,9 @@ fn en_map() -> &'static HashMap<String, String> {
         m.insert("Önce ve sonra logu seçin.".to_string(), "Select before and after logs.".to_string());
         m.insert("Öneri".to_string(), "Suggestion".to_string());
         m.insert("Öneriler uygulanıyor...".to_string(), "Applying recommendations...".to_string());
+        m.insert("Sistem ayarı uygulanıyor...".to_string(), "Applying system setting...".to_string());
+        m.insert("Sistem ayarı".to_string(), "System setting".to_string());
+        m.insert("Bu öneriyi uygula".to_string(), "Apply this recommendation".to_string());
         m.insert("Özel seçenekleri doğrula:".to_string(), "Validate custom options:".to_string());
         m.insert("çıkış kodu {code}".to_string(), "exit code {code}".to_string());
         m.insert("İncele".to_string(), "Inspect".to_string());

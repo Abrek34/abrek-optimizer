@@ -79,10 +79,36 @@ impl Status {
     }
 }
 
+/// Önerinin yeniden başlatma davranışı.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RecommendationScope {
+    /// Yalnızca bu oturumda geçerli; yeniden başlatmada sıfırlanır.
+    Session,
+    /// Diske/servise yazılır; yeniden başlatmada korunur.
+    Persistent,
+    /// Komut içermeyen bilgi notu; yeniden başlatmayı etkilemez.
+    Info,
+}
+
+impl RecommendationScope {
+    pub fn is_session(self) -> bool {
+        matches!(self, Self::Session)
+    }
+
+    pub fn is_persistent(self) -> bool {
+        matches!(self, Self::Persistent)
+    }
+
+    pub fn is_info(self) -> bool {
+        matches!(self, Self::Info)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Recommendation {
     pub title: String,
     pub rationale: String,
     pub commands: Vec<crate::core::privops::PrivCommand>,
     pub severity: String, // info | warn | critical
+    pub scope: RecommendationScope,
 }

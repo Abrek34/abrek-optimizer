@@ -35,6 +35,33 @@ struct BgOutcome {
     refresh_game_status: bool,
 }
 
+/// Snapshot'lı plan sonucunu durum mesajı, başarı ve geçmiş detayına çevirir.
+fn plan_outcome_parts(out: PlanOutcome) -> (String, bool, String) {
+    match out {
+        PlanOutcome::Ok { done, .. } => (
+            i18n::tr("Tüm adımlar başarıyla tamamlandı."),
+            true,
+            format!("{done} {}", i18n::tr("adım")),
+        ),
+        PlanOutcome::Failed {
+            error, rollback, ..
+        } => {
+            let status = match rollback {
+                Some(rb) if rb.ok => format!("✗ {}: {}", i18n::tr("Geri alındı"), error),
+                Some(rb) => format!(
+                    "✗ {}: {} ({})",
+                    i18n::tr("Geri alma başarısız"),
+                    error,
+                    rb.err
+                ),
+                None => format!("✗ {}", error),
+            };
+            (status, false, error)
+        }
+        PlanOutcome::SnapshotFailed { error } => (format!("✗ {}", error), false, error),
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Overview,
@@ -467,8 +494,42 @@ impl App {
         }
     }
 
+    /// Sistem ayarı komutunu snapshot zorunlu planla uygular; snapshot
+    /// alınamazsa komut çalışmaz, başarısızlıkta snapshot geri yüklenir.
+    fn apply_system_command(&mut self, cmd: PrivCommand, action: &str, detail: &str) {
+        if self.bg.is_busy() {
+            self.bg_busy_notice();
+            return;
+        }
+        let action = action.to_string();
+        let detail = detail.to_string();
+        let label = i18n::tr("Sistem ayarı uygulanıyor...");
+        self.start_bg(&label, &label, move || {
+            let out = bg_ops::run_system_plan_job(i18n::tr("Sistem ayarı"), vec![cmd]);
+            let (status, ok, error) = plan_outcome_parts(out);
+            BgOutcome {
+                status: Some(status),
+                history: vec![(action, if ok { detail } else { error }, ok)],
+                refresh_game_status: true,
+                refresh_snapshots: true,
+                ..Default::default()
+            }
+        });
+    }
+
+    /// Sistem ayarı `ops` listesini snapshot zorunlu planla uygular.
     fn apply_ops(&mut self, ops: &[serde_json::Value], action: &str, detail: &str) {
         if ops.is_empty() {
+            self.status_msg = i18n::tr("Uygulanacak komut yok.");
+            return;
+        }
+        let cmd = PrivCommand::new(Vec::new(), ops.to_vec());
+        self.apply_system_command(cmd, action, detail);
+    }
+
+    /// Snapshot'sız kullanıcı komutunu (argv) veya ham `ops` listesini yürütür.
+    fn apply_raw_command(&mut self, cmd: PrivCommand, action: &str, detail: &str) {
+        if cmd.argv.is_empty() && cmd.ops.is_empty() {
             self.status_msg = i18n::tr("Uygulanacak komut yok.");
             return;
         }
@@ -476,12 +537,15 @@ impl App {
             self.bg_busy_notice();
             return;
         }
-        let ops = ops.to_vec();
         let action = action.to_string();
         let detail = detail.to_string();
         let label = i18n::tr("İşlem uygulanıyor...");
         self.start_bg(&label, &label, move || {
-            let res = bg_ops::run_priv_ops(&ops, 1800, true);
+            let res = if cmd.ops.is_empty() {
+                bg_ops::run_user_argv(&cmd.argv)
+            } else {
+                bg_ops::run_priv_ops(&cmd.ops, 1800, true)
+            };
             let ok = res.is_ok();
             let status = if ok {
                 format!("✓ {}", i18n::tr("İşlem tamamlandı"))
@@ -500,30 +564,19 @@ impl App {
         });
     }
 
-    fn apply_power_profile(&mut self, profile: &str) {
-        if self.bg.is_busy() {
-            self.bg_busy_notice();
+    /// Snapshot'sız ham `ops` yürütür (paket kurulumu gibi kullanıcı işlemleri).
+    fn apply_raw_ops(&mut self, ops: &[serde_json::Value], action: &str, detail: &str) {
+        if ops.is_empty() {
+            self.status_msg = i18n::tr("Uygulanacak komut yok.");
             return;
         }
+        let cmd = PrivCommand::new(Vec::new(), ops.to_vec());
+        self.apply_raw_command(cmd, action, detail);
+    }
+
+    fn apply_power_profile(&mut self, profile: &str) {
         let cmd = gameopt::cmd_power_profile(profile);
-        let profile_name = profile.to_string();
-        let hist_profile = profile_name.clone();
-        let label = i18n::tr("Güç profili uygulanıyor...");
-        self.start_bg(&label, &label, move || {
-            let r = bg_ops::run_user_argv(&cmd.argv);
-            let ok = r.is_ok();
-            let status = if ok {
-                format!("✓ {}: {}", i18n::tr("Güç profili"), profile_name)
-            } else {
-                format!("✗ {}", r.err().unwrap_or_default())
-            };
-            BgOutcome {
-                status: Some(status),
-                history: vec![("Power profile".into(), hist_profile, ok)],
-                refresh_game_status: true,
-                ..Default::default()
-            }
-        });
+        self.apply_system_command(cmd, "Power profile", profile);
     }
 
     fn apply_services(&mut self, enable: bool) {
@@ -732,7 +785,12 @@ impl App {
         });
     }
 
-    fn apply_recommendations_async(&mut self, commands: Vec<PrivCommand>) {
+    fn apply_recommendations_async(
+        &mut self,
+        commands: Vec<PrivCommand>,
+        action: &str,
+        subject: &str,
+    ) {
         if self.bg.is_busy() {
             self.bg_busy_notice();
             return;
@@ -741,37 +799,20 @@ impl App {
             self.status_msg = i18n::tr("Uygulanacak öneri yok.");
             return;
         }
+        let action = action.to_string();
+        let subject = subject.to_string();
         let label = i18n::tr("Öneriler uygulanıyor...");
         self.start_bg(&label, &label, move || {
             let out = bg_ops::run_recommendations_job(commands);
-            let (status, ok, detail) = match out {
-                PlanOutcome::Ok { done, .. } => (
-                    i18n::tr("Tüm adımlar başarıyla tamamlandı."),
-                    true,
-                    format!("{done} {}", i18n::tr("adım")),
-                ),
-                PlanOutcome::Failed {
-                    error, rollback, ..
-                } => {
-                    let status = match rollback {
-                        Some(rb) if rb.ok => {
-                            format!("✗ {}: {}", i18n::tr("Geri alındı"), error)
-                        }
-                        Some(rb) => format!(
-                            "✗ {}: {} ({})",
-                            i18n::tr("Geri alma başarısız"),
-                            error,
-                            rb.err
-                        ),
-                        None => i18n::tr("İşlem hata ile durdu."),
-                    };
-                    (status, false, error)
-                }
-                PlanOutcome::SnapshotFailed { error } => (format!("✗ {}", error), false, error),
+            let (status, ok, outcome_detail) = plan_outcome_parts(out);
+            let detail = if ok && !subject.is_empty() {
+                format!("{subject} · {outcome_detail}")
+            } else {
+                outcome_detail
             };
             BgOutcome {
                 status: Some(status),
-                history: vec![("Önerileri uygula".into(), detail, ok)],
+                history: vec![(action, detail, ok)],
                 refresh_game_status: true,
                 refresh_snapshots: true,
                 ..Default::default()
@@ -1550,6 +1591,29 @@ impl App {
                             ("info", &info.to_string()),
                         ],
                     ));
+                    let session = self
+                        .recs_overview
+                        .iter()
+                        .filter(|r| r.scope.is_session())
+                        .count();
+                    let persistent = self
+                        .recs_overview
+                        .iter()
+                        .filter(|r| r.scope.is_persistent())
+                        .count();
+                    let scope_info = self
+                        .recs_overview
+                        .iter()
+                        .filter(|r| r.scope.is_info())
+                        .count();
+                    ui.label(i18n::tr_with(
+                        "{session} oturumluk, {persistent} kalıcı, {info} bilgi",
+                        &[
+                            ("session", &session.to_string()),
+                            ("persistent", &persistent.to_string()),
+                            ("info", &scope_info.to_string()),
+                        ],
+                    ));
                     ui.add_space(4.0);
                     for r in self.recs_overview.iter().take(6) {
                         let (icon, color) = match r.severity.as_str() {
@@ -1557,7 +1621,12 @@ impl App {
                             "warn" => ("!", theme::WARNING),
                             _ => ("i", theme::INFO),
                         };
-                        ui.colored_label(color, format!("[{}] {}", icon, r.title));
+                        let scope = match r.scope {
+                            gameopt::RecommendationScope::Session => i18n::tr("Oturumluk"),
+                            gameopt::RecommendationScope::Persistent => i18n::tr("Kalıcı"),
+                            gameopt::RecommendationScope::Info => i18n::tr("Bilgi"),
+                        };
+                        ui.colored_label(color, format!("[{} · {}] {}", icon, scope, r.title));
                     }
                     if self.recs_overview.len() > 6 {
                         theme::muted(ui, &format!("+{} daha...", self.recs_overview.len() - 6));
@@ -1991,37 +2060,106 @@ impl App {
 
         match self.game_subtab {
             GameSubTab::Recommendations => {
-                ui.horizontal(|ui| {
-                    if ui.button(i18n::tr("Önerileri uygula")).clicked() {
-                        if let Some(st) = self.game_status.clone() {
-                            let recs = gameopt::recommended_for_competitive_fps(&st);
-                            let commands: Vec<PrivCommand> =
-                                recs.into_iter().flat_map(|r| r.commands).collect();
-                            self.apply_recommendations_async(commands);
-                        }
+                let recs_now = self
+                    .game_status
+                    .clone()
+                    .map(|st| gameopt::recommended_for_competitive_fps(&st))
+                    .unwrap_or_else(|| self.recs.clone());
+                let session_cmds =
+                    gameopt::commands_for_scope(&recs_now, gameopt::RecommendationScope::Session);
+                let persistent_cmds = gameopt::commands_for_scope(
+                    &recs_now,
+                    gameopt::RecommendationScope::Persistent,
+                );
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add_enabled(
+                            !session_cmds.is_empty(),
+                            egui::Button::new(i18n::tr_with(
+                                "Oturumluk önerileri uygula ({n})",
+                                &[("n", &session_cmds.len().to_string())],
+                            )),
+                        )
+                        .clicked()
+                    {
+                        self.apply_recommendations_async(
+                            session_cmds.clone(),
+                            "Oturumluk öneriler",
+                            "",
+                        );
+                    }
+                    if ui
+                        .add_enabled(
+                            !persistent_cmds.is_empty(),
+                            egui::Button::new(i18n::tr_with(
+                                "Kalıcı önerileri uygula ({n})",
+                                &[("n", &persistent_cmds.len().to_string())],
+                            )),
+                        )
+                        .clicked()
+                    {
+                        self.apply_recommendations_async(
+                            persistent_cmds.clone(),
+                            "Kalıcı öneriler",
+                            "",
+                        );
                     }
                 });
+                theme::muted(
+                    ui,
+                    &i18n::tr("Oturumluk: bu oturumda etkin, yeniden başlatmada sıfırlanır."),
+                );
+                theme::muted(
+                    ui,
+                    &i18n::tr("Kalıcı: yapılandırmaya yazılır, yeniden başlatmada korunur."),
+                );
                 ui.add_space(4.0);
-                if self.recs.is_empty() {
+                if recs_now.is_empty() {
                     theme::ok(ui, &i18n::tr("✓ Öneri yok — sistem optimize görünüyor."));
                 } else {
-                    for r in self.recs.clone() {
+                    for r in recs_now {
                         let color = match r.severity.as_str() {
                             "critical" => theme::DANGER,
                             "warn" => theme::WARNING,
                             _ => theme::INFO,
                         };
+                        let (scope_label, scope_color) = match r.scope {
+                            gameopt::RecommendationScope::Session => {
+                                (i18n::tr("Oturumluk"), theme::INFO)
+                            }
+                            gameopt::RecommendationScope::Persistent => {
+                                (i18n::tr("Kalıcı"), theme::SUCCESS)
+                            }
+                            gameopt::RecommendationScope::Info => (i18n::tr("Bilgi"), theme::MUTED),
+                        };
                         theme::card(ui, |ui| {
-                            ui.colored_label(
-                                color,
-                                format!("[{}] {}", r.severity.to_uppercase(), r.title),
-                            );
+                            ui.horizontal_wrapped(|ui| {
+                                ui.colored_label(
+                                    color,
+                                    format!("[{}] {}", r.severity.to_uppercase(), r.title),
+                                );
+                                ui.colored_label(scope_color, format!("· {scope_label}"));
+                            });
                             ui.label(&r.rationale);
                             let cmd_count = r.commands.iter().filter(|c| !c.ops.is_empty()).count();
-                            theme::muted(
-                                ui,
-                                &i18n::tr_with("{n} komut/adım", &[("n", &cmd_count.to_string())]),
-                            );
+                            ui.horizontal_wrapped(|ui| {
+                                theme::muted(
+                                    ui,
+                                    &i18n::tr_with(
+                                        "{n} komut/adım",
+                                        &[("n", &cmd_count.to_string())],
+                                    ),
+                                );
+                                if !r.commands.is_empty()
+                                    && ui.button(i18n::tr("Bu öneriyi uygula")).clicked()
+                                {
+                                    self.apply_recommendations_async(
+                                        r.commands.clone(),
+                                        "Öneri",
+                                        &r.title,
+                                    );
+                                }
+                            });
                         });
                     }
                 }
@@ -2148,7 +2286,7 @@ impl App {
                             }
                             if ui.button(i18n::tr("NVIDIA maksimum performans")).clicked() {
                                 let cmd = gameopt::cmd_nvidia_max_perf();
-                                self.apply_ops(&cmd.ops, "NVIDIA", "max perf");
+                                self.apply_raw_command(cmd, "NVIDIA", "max perf");
                                 self.refresh_game_status();
                             }
                         });
@@ -2156,12 +2294,12 @@ impl App {
                             ui.horizontal(|ui| {
                                 if ui.button(i18n::tr("KWin AllowTearing Aç")).clicked() {
                                     let cmd = gameopt::cmd_kwin_allow_tearing(true);
-                                    self.apply_ops(&cmd.ops, "KWin AllowTearing", "true");
+                                    self.apply_system_command(cmd, "KWin AllowTearing", "true");
                                     self.refresh_game_status();
                                 }
                                 if ui.button(i18n::tr("KWin AllowTearing Kapat")).clicked() {
                                     let cmd = gameopt::cmd_kwin_allow_tearing(false);
-                                    self.apply_ops(&cmd.ops, "KWin AllowTearing", "false");
+                                    self.apply_system_command(cmd, "KWin AllowTearing", "false");
                                     self.refresh_game_status();
                                 }
                                 if ui
@@ -2169,7 +2307,11 @@ impl App {
                                     .clicked()
                                 {
                                     let cmd = gameopt::cmd_kwin_latency_policy("ExtremelyLow");
-                                    self.apply_ops(&cmd.ops, "KWin LatencyPolicy", "ExtremelyLow");
+                                    self.apply_system_command(
+                                        cmd,
+                                        "KWin LatencyPolicy",
+                                        "ExtremelyLow",
+                                    );
                                     self.refresh_game_status();
                                 }
                             });
@@ -2213,17 +2355,17 @@ impl App {
                         ui.horizontal(|ui| {
                             if ui.button(i18n::tr("MangoHud kur")).clicked() {
                                 let cmd = gameopt::install_packages_command(&["mangohud".into()]);
-                                self.apply_ops(&cmd.ops, "Paket kur", "mangohud");
+                                self.apply_raw_ops(&cmd.ops, "Paket kur", "mangohud");
                                 self.refresh_game_status();
                             }
                             if ui.button(i18n::tr("GameMode kur")).clicked() {
                                 let cmd = gameopt::install_packages_command(&["gamemode".into()]);
-                                self.apply_ops(&cmd.ops, "Paket kur", "gamemode");
+                                self.apply_raw_ops(&cmd.ops, "Paket kur", "gamemode");
                                 self.refresh_game_status();
                             }
                             if ui.button(i18n::tr("Gamescope kur")).clicked() {
                                 let cmd = gameopt::install_packages_command(&["gamescope".into()]);
-                                self.apply_ops(&cmd.ops, "Paket kur", "gamescope");
+                                self.apply_raw_ops(&cmd.ops, "Paket kur", "gamescope");
                                 self.refresh_game_status();
                             }
                         });
@@ -3349,7 +3491,7 @@ impl App {
                                 .clicked()
                             {
                                 let cmd = games::cache::cmd_shader_cache_env(&vendor);
-                                self.apply_ops(&cmd.ops, "Shader cache ortamı", &vendor);
+                                self.apply_raw_command(cmd, "Shader cache ortamı", &vendor);
                             }
                         }
                     });
